@@ -1,0 +1,6 @@
+{
+  "name": "STOK SUMMA IGNIS",
+  "description": "Portal B2B minimalista para consultar existencias de almacén desde Google Sheets, alertas de stock bajo, porcentaje de ocupación con máximos y mínimos configurables y exportación a PDF y Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
