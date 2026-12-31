@@ -285,7 +285,7 @@ export const exportInventoryPdf = (
       doc.setFontSize(8);
       doc.setTextColor(120, 120, 140);
       doc.text(
-        'STOK SUMMA IGNIS · Documento B2B de existencias de almacén',
+        'Control de Almacén Summa Ignis',
         34,
         pageHeight - 16,
       );
