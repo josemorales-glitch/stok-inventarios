@@ -510,13 +510,21 @@ export const fetchInventoryDirect = async (
   };
 };
 
+export interface QrCatalogInfo {
+  totalSkus: number;
+  maxBySku: Record<string, number>;
+  minBySku: Record<string, number>;
+}
+
 /**
- * Counts unique catalog products from the "QR" tab of the same Google Sheet.
- * Returns null gracefully if the QR tab cannot be read so existencias keeps working.
+ * Reads the "QR" catalog tab to obtain:
+ * - totalSkus: unique catalog product count
+ * - maxBySku: per-SKU maximum stock taken from the "cantidad" column
+ * - minBySku: per-SKU minimum stock taken from the "empresa" column
  */
-export const fetchQrCatalogCount = async (
+export const fetchQrCatalogInfo = async (
   tabName: string = DEFAULT_QR_TAB,
-): Promise<number | null> => {
+): Promise<QrCatalogInfo | null> => {
   try {
     const response = await fetch(
       `/api/existencias?tab=${encodeURIComponent(tabName)}&_t=${Date.now()}`,
@@ -526,7 +534,7 @@ export const fetchQrCatalogCount = async (
 
     const json = (await response.json()) as { values?: string[][] };
     const values = Array.isArray(json.values) ? json.values : [];
-    if (values.length === 0) return 0;
+    if (values.length === 0) return { totalSkus: 0, maxBySku: {}, minBySku: {} };
 
     // Locate the real header row (skips synthetic single-letter gviz column headers like A, B, C...)
     let headerIdx = 0;
@@ -546,26 +554,47 @@ export const fetchQrCatalogCount = async (
     );
     const dataRows = values.slice(headerIdx + 1);
 
-    // Prefer exact "sku" column when counting unique catalog products
     const skuIdx = headerRow.findIndex(
       (h) => h === 'sku' || h === 'codigo' || h === 'clave',
     );
+    const maxIdx = headerRow.findIndex(
+      (h) => h === 'cantidad' || h === 'maximo' || h === 'max',
+    );
+    const minIdx = headerRow.findIndex(
+      (h) => h === 'empresa' || h === 'minimo' || h === 'min',
+    );
+
+    const maxBySku: Record<string, number> = {};
+    const minBySku: Record<string, number> = {};
 
     if (skuIdx >= 0) {
       const uniqueSkus = new Set<string>();
       for (const row of dataRows) {
-        const val = String(row?.[skuIdx] ?? '').trim();
-        if (val) {
-          uniqueSkus.add(val.toLowerCase());
+        const rawSku = String(row?.[skuIdx] ?? '').trim();
+        if (!rawSku) continue;
+        const skuKey = rawSku.toLowerCase();
+        uniqueSkus.add(skuKey);
+
+        if (maxIdx >= 0) {
+          const parsedMax = parseNumericValue(String(row?.[maxIdx] ?? ''));
+          if (parsedMax !== null && parsedMax > 0) {
+            maxBySku[skuKey] = parsedMax;
+          }
+        }
+        if (minIdx >= 0) {
+          const parsedMin = parseNumericValue(String(row?.[minIdx] ?? ''));
+          if (parsedMin !== null && parsedMin >= 0) {
+            minBySku[skuKey] = parsedMin;
+          }
         }
       }
-      return uniqueSkus.size;
+      return { totalSkus: uniqueSkus.size, maxBySku, minBySku };
     }
 
-    // Fallback: count non-empty product rows
-    return dataRows.filter((row) =>
+    const totalSkus = dataRows.filter((row) =>
       (row || []).some((c) => String(c ?? '').trim() !== ''),
     ).length;
+    return { totalSkus, maxBySku, minBySku };
   } catch {
     return null;
   }

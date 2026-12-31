@@ -26,7 +26,7 @@ import {
   DEFAULT_SHEET_TAB,
   SheetsError,
   fetchInventoryDirect,
-  fetchQrCatalogCount,
+  fetchQrCatalogInfo,
 } from './lib/sheets';
 import {
   clearDriveToken,
@@ -79,6 +79,8 @@ export default function App() {
 
   const [sheetData, setSheetData] = useState<ParsedSheetPayload | null>(null);
   const [qrCatalogCount, setQrCatalogCount] = useState<number | null>(null);
+  const [qrMaxBySku, setQrMaxBySku] = useState<Record<string, number>>({});
+  const [qrMinBySku, setQrMinBySku] = useState<Record<string, number>>({});
   const [isLoadingSheet, setIsLoadingSheet] = useState(true);
   const [sheetError, setSheetError] = useState<SheetsError | null>(null);
 
@@ -174,14 +176,16 @@ export default function App() {
       setSheetError(null);
     }
     try {
-      const [payload, qrCount] = await Promise.all([
+      const [payload, qrInfo] = await Promise.all([
         fetchInventoryDirect(DEFAULT_SHEET_TAB),
-        fetchQrCatalogCount(),
+        fetchQrCatalogInfo(),
       ]);
       setSheetData(payload);
       setSheetError(null);
-      if (qrCount !== null) {
-        setQrCatalogCount(qrCount);
+      if (qrInfo !== null) {
+        setQrCatalogCount(qrInfo.totalSkus);
+        setQrMaxBySku(qrInfo.maxBySku);
+        setQrMinBySku(qrInfo.minBySku);
       }
 
       const saved = loadSavedColumnMapping(
@@ -264,8 +268,14 @@ export default function App() {
 
   const enrichedItems = useMemo<EnrichedInventoryItem[]>(() => {
     if (!sheetData) return [];
-    return enrichInventoryRows(sheetData.rows, columnMapping, thresholds);
-  }, [sheetData, columnMapping, thresholds]);
+    return enrichInventoryRows(
+      sheetData.rows,
+      columnMapping,
+      thresholds,
+      qrMaxBySku,
+      qrMinBySku,
+    );
+  }, [sheetData, columnMapping, thresholds, qrMaxBySku, qrMinBySku]);
 
   const categories = useMemo(
     () =>

@@ -78,7 +78,7 @@ export interface EnrichedInventoryItem {
   sheetMax: number | null;
   effectiveMin: number;
   effectiveMax: number;
-  ruleSource: 'sku' | 'categoria' | 'sheet' | 'global';
+  ruleSource: 'sku' | 'categoria' | 'qr' | 'sheet' | 'global';
   fillPct: number;
   fillPctCapped: number;
   status: StockStatus;

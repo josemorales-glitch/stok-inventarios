@@ -20,6 +20,7 @@ interface ProductDetailDrawerProps {
 const RULE_SOURCE_LABEL: Record<EnrichedInventoryItem['ruleSource'], string> = {
   sku: 'Regla por producto',
   categoria: 'Regla por categoría',
+  qr: 'Desde hoja QR',
   sheet: 'Valores de la hoja',
   global: 'Regla global',
 };

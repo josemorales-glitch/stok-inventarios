@@ -89,6 +89,8 @@ export const enrichInventoryRows = (
   rows: RawInventoryRow[],
   mapping: ColumnMapping,
   thresholds: ThresholdConfig,
+  qrMaxBySku: Record<string, number> = {},
+  qrMinBySku: Record<string, number> = {},
 ): EnrichedInventoryItem[] => {
   return rows.map((row) => {
     const getCell = (col: string | null) =>
@@ -183,6 +185,18 @@ export const enrichInventoryRows = (
     } else if (sheetMax !== null && sheetMax > 0) {
       effectiveMax = sheetMax;
       ruleSource = 'sheet';
+    }
+
+    const skuLookupKey = sku.trim().toLowerCase();
+    const qrMin = qrMinBySku[skuLookupKey];
+    const qrMax = qrMaxBySku[skuLookupKey];
+    if (qrMin !== undefined && qrMin >= 0) {
+      effectiveMin = qrMin;
+      ruleSource = 'qr';
+    }
+    if (qrMax !== undefined && qrMax > 0) {
+      effectiveMax = qrMax;
+      ruleSource = 'qr';
     }
 
     const catRule = thresholds.categoryRules[category];

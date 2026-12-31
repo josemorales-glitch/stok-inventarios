@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Download, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 interface ImageLightboxProps {
   image: {
@@ -47,14 +47,6 @@ export function ImageLightbox({ image, onClose }: ImageLightboxProps) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <a
-            href={image.url}
-            download={image.fileName}
-            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#1A152E] border border-[#3B2E66] hover:border-[#8B5CF6] text-xs font-medium text-white transition-colors whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Descargar</span>
-          </a>
           <button
             type="button"
             onClick={onClose}
