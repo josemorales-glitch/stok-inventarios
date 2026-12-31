@@ -26,6 +26,7 @@ import {
   DEFAULT_SHEET_TAB,
   SheetsError,
   fetchInventoryDirect,
+  fetchQrCatalogCount,
 } from './lib/sheets';
 import {
   clearDriveToken,
@@ -77,6 +78,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [sheetData, setSheetData] = useState<ParsedSheetPayload | null>(null);
+  const [qrCatalogCount, setQrCatalogCount] = useState<number | null>(null);
   const [isLoadingSheet, setIsLoadingSheet] = useState(true);
   const [sheetError, setSheetError] = useState<SheetsError | null>(null);
 
@@ -165,12 +167,22 @@ export default function App() {
     setDriveToken(null);
   }, []);
 
-  const loadSheet = useCallback(async () => {
-    setIsLoadingSheet(true);
-    setSheetError(null);
+  const loadSheet = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = options?.silent === true;
+    if (!silent) {
+      setIsLoadingSheet(true);
+      setSheetError(null);
+    }
     try {
-      const payload = await fetchInventoryDirect(DEFAULT_SHEET_TAB);
+      const [payload, qrCount] = await Promise.all([
+        fetchInventoryDirect(DEFAULT_SHEET_TAB),
+        fetchQrCatalogCount(),
+      ]);
       setSheetData(payload);
+      setSheetError(null);
+      if (qrCount !== null) {
+        setQrCatalogCount(qrCount);
+      }
 
       const saved = loadSavedColumnMapping(
         payload.spreadsheetId,
@@ -192,23 +204,51 @@ export default function App() {
         setColumnMapping(payload.detectedMapping);
       }
     } catch (err) {
-      if (err instanceof SheetsError) {
-        setSheetError(err);
-      } else {
-        setSheetError(
-          new SheetsError(
-            'NETWORK',
-            'No fue posible consultar la hoja existencias.',
-          ),
-        );
+      if (!silent) {
+        if (err instanceof SheetsError) {
+          setSheetError(err);
+        } else {
+          setSheetError(
+            new SheetsError(
+              'NETWORK',
+              'No fue posible consultar la hoja existencias.',
+            ),
+          );
+        }
       }
     } finally {
-      setIsLoadingSheet(false);
+      if (!silent) {
+        setIsLoadingSheet(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadSheet();
+  }, [loadSheet]);
+
+  // Real-time background sync every 30s while tab is visible, plus immediate sync on window focus
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadSheet({ silent: true });
+      }
+    }, 30000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void loadSheet({ silent: true });
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
   }, [loadSheet]);
 
   const updateThresholds = useCallback(
@@ -630,6 +670,7 @@ export default function App() {
             <InventoryView
               items={filteredItems}
               allItemsCount={enrichedItems.length}
+              qrCatalogCount={qrCatalogCount}
               headers={sheetData?.headers ?? []}
               summary={filteredSummary}
               searchQuery={searchQuery}

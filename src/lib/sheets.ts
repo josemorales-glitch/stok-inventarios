@@ -9,6 +9,7 @@ import type {
 export const DEFAULT_SPREADSHEET_ID =
   '12HZZb-Agf5v1k1fhXnMC8KviARNd-T-gX7bCLy2JsFg';
 export const DEFAULT_SHEET_TAB = 'existencias';
+export const DEFAULT_QR_TAB = 'QR';
 export const SPREADSHEET_EDIT_URL = `https://docs.google.com/spreadsheets/d/${DEFAULT_SPREADSHEET_ID}/edit`;
 
 export type SheetsErrorCode =
@@ -377,7 +378,7 @@ export const fetchInventoryDirect = async (
   let response: Response;
   try {
     response = await fetch(
-      `/api/existencias?tab=${encodeURIComponent(tabName)}`,
+      `/api/existencias?tab=${encodeURIComponent(tabName)}&_t=${Date.now()}`,
       { cache: 'no-store' },
     );
   } catch {
@@ -508,3 +509,65 @@ export const fetchInventoryDirect = async (
     fetchedAt: json.fetchedAt ? new Date(json.fetchedAt) : new Date(),
   };
 };
+
+/**
+ * Counts unique catalog products from the "QR" tab of the same Google Sheet.
+ * Returns null gracefully if the QR tab cannot be read so existencias keeps working.
+ */
+export const fetchQrCatalogCount = async (
+  tabName: string = DEFAULT_QR_TAB,
+): Promise<number | null> => {
+  try {
+    const response = await fetch(
+      `/api/existencias?tab=${encodeURIComponent(tabName)}&_t=${Date.now()}`,
+      { cache: 'no-store' },
+    );
+    if (!response.ok) return null;
+
+    const json = (await response.json()) as { values?: string[][] };
+    const values = Array.isArray(json.values) ? json.values : [];
+    if (values.length === 0) return 0;
+
+    // Locate the real header row (skips synthetic single-letter gviz column headers like A, B, C...)
+    let headerIdx = 0;
+    for (let i = 0; i < Math.min(values.length, 5); i++) {
+      const row = values[i] || [];
+      const nonEmpty = row.map((c) => String(c ?? '').trim()).filter(Boolean);
+      const isSyntheticLetters =
+        nonEmpty.length > 0 && nonEmpty.every((c) => /^[A-Z]{1,2}$/.test(c));
+      if (!isSyntheticLetters && nonEmpty.length > 0) {
+        headerIdx = i;
+        break;
+      }
+    }
+
+    const headerRow = (values[headerIdx] || []).map((h) =>
+      normalizeText(String(h ?? '')),
+    );
+    const dataRows = values.slice(headerIdx + 1);
+
+    // Prefer exact "sku" column when counting unique catalog products
+    const skuIdx = headerRow.findIndex(
+      (h) => h === 'sku' || h === 'codigo' || h === 'clave',
+    );
+
+    if (skuIdx >= 0) {
+      const uniqueSkus = new Set<string>();
+      for (const row of dataRows) {
+        const val = String(row?.[skuIdx] ?? '').trim();
+        if (val) {
+          uniqueSkus.add(val.toLowerCase());
+        }
+      }
+      return uniqueSkus.size;
+    }
+
+    // Fallback: count non-empty product rows
+    return dataRows.filter((row) =>
+      (row || []).some((c) => String(c ?? '').trim() !== ''),
+    ).length;
+  } catch {
+    return null;
+  }
+};
+
