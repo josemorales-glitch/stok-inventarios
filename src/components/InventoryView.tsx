@@ -173,23 +173,16 @@ export function InventoryView({
       >
         <div className="p-5">
           <p className="text-xs text-[#8D8FA8]">Productos (SKUs)</p>
-          <div className="mt-2 flex items-baseline gap-1.5 flex-wrap">
-            <span className="font-mono-num text-2xl font-semibold text-white">
-              {isLoading ? '—' : formatNumber(summary.totalSkus)}
-            </span>
-            {!isLoading && qrCatalogCount !== null && qrCatalogCount > 0 && (
-              <span className="font-mono-num text-sm text-[#8D8FA8]">
-                de {formatNumber(qrCatalogCount)}
-              </span>
-            )}
-          </div>
           {!isLoading && qrCatalogCount !== null && qrCatalogCount > 0 ? (
             <>
-              <p className="mt-1 text-xs text-[#6F718A] truncate">
+              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
                 {formatPercent(
                   (summary.totalSkus / qrCatalogCount) * 100,
-                )}{' '}
-                del catálogo
+                )}
+              </p>
+              <p className="mt-1 font-mono-num text-xs text-[#8D8FA8] truncate">
+                {formatNumber(summary.totalSkus)} de {formatNumber(qrCatalogCount)}{' '}
+                <span className="font-sans text-[#6F718A]">del catálogo</span>
               </p>
               <div className="mt-2 h-1 w-full rounded-full bg-[#1C1C2B] overflow-hidden">
                 <div
@@ -204,9 +197,14 @@ export function InventoryView({
               </div>
             </>
           ) : (
-            <p className="mt-1 text-xs text-[#6F718A] truncate">
-              de {formatNumber(allItemsCount)} en hoja
-            </p>
+            <>
+              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
+                {isLoading ? '—' : formatNumber(summary.totalSkus)}
+              </p>
+              <p className="mt-1 text-xs text-[#6F718A] truncate">
+                de {formatNumber(allItemsCount)} en hoja
+              </p>
+            </>
           )}
         </div>
         <div className="p-5">

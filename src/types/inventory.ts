@@ -121,7 +121,24 @@ export interface CategoryBreakdown {
   avgStock: number;
 }
 
-export type AppView = 'existencias' | 'ocupacion' | 'alertas';
+export type BasementQuadrantId =
+  | 'sotano1'
+  | 'sotano2'
+  | 'sotano3'
+  | 'sotano4'
+  | 'sotano5'
+  | 'sotano6';
+
+export type BuildingVisibilityMode = 'solid' | 'transparent' | 'hidden';
+
+export interface UbicacionRecord {
+  almacen: string;
+  rack: string;
+  locacion: string;
+  quadrantId: BasementQuadrantId | null;
+}
+
+export type AppView = 'existencias' | 'ocupacion' | 'alertas' | 'mapa3d';
 
 export const STOCK_STATUS_LABELS: Record<StockStatus, string> = {
   agotado: 'Agotado',

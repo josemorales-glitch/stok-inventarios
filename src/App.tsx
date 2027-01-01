@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Box,
   Boxes,
   FileDown,
   FileSpreadsheet,
@@ -21,12 +22,14 @@ import {
   type ParsedSheetPayload,
   type StockStatus,
   type ThresholdConfig,
+  type UbicacionRecord,
 } from './types/inventory';
 import {
   DEFAULT_SHEET_TAB,
   SheetsError,
   fetchInventoryDirect,
   fetchQrCatalogInfo,
+  fetchUbicaciones,
 } from './lib/sheets';
 import {
   clearDriveToken,
@@ -53,6 +56,7 @@ import { BrandMark } from './components/BrandMark';
 import { InventoryView } from './components/InventoryView';
 import { OccupancyDashboardView } from './components/OccupancyDashboardView';
 import { AlertsAnalyticsView } from './components/AlertsAnalyticsView';
+import { Warehouse3DView } from './components/Warehouse3DView';
 import { ColumnMappingDrawer } from './components/ColumnMappingDrawer';
 import { ProductDetailDrawer } from './components/ProductDetailDrawer';
 import { ImageLightbox } from './components/ImageLightbox';
@@ -65,12 +69,14 @@ const NAV_ITEMS: Array<{
   { id: 'existencias', label: 'Existencias', Icon: Boxes },
   { id: 'ocupacion', label: 'Porcentaje almacén', Icon: Gauge },
   { id: 'alertas', label: 'Alertas y analítica', Icon: AlertTriangle },
+  { id: 'mapa3d', label: 'Almacenes', Icon: Box },
 ];
 
 const VIEW_TITLE: Record<AppView, string> = {
   existencias: 'Existencias',
   ocupacion: 'Porcentaje de almacén',
   alertas: 'Alertas y analítica',
+  mapa3d: 'Almacenes',
 };
 
 export default function App() {
@@ -81,6 +87,7 @@ export default function App() {
   const [qrCatalogCount, setQrCatalogCount] = useState<number | null>(null);
   const [qrMaxBySku, setQrMaxBySku] = useState<Record<string, number>>({});
   const [qrMinBySku, setQrMinBySku] = useState<Record<string, number>>({});
+  const [ubicaciones, setUbicaciones] = useState<UbicacionRecord[]>([]);
   const [isLoadingSheet, setIsLoadingSheet] = useState(true);
   const [sheetError, setSheetError] = useState<SheetsError | null>(null);
 
@@ -176,9 +183,10 @@ export default function App() {
       setSheetError(null);
     }
     try {
-      const [payload, qrInfo] = await Promise.all([
+      const [payload, qrInfo, ubicacionesRows] = await Promise.all([
         fetchInventoryDirect(DEFAULT_SHEET_TAB),
         fetchQrCatalogInfo(),
+        fetchUbicaciones(),
       ]);
       setSheetData(payload);
       setSheetError(null);
@@ -186,6 +194,9 @@ export default function App() {
         setQrCatalogCount(qrInfo.totalSkus);
         setQrMaxBySku(qrInfo.maxBySku);
         setQrMinBySku(qrInfo.minBySku);
+      }
+      if (ubicacionesRows !== null) {
+        setUbicaciones(ubicacionesRows);
       }
 
       const saved = loadSavedColumnMapping(
@@ -762,6 +773,16 @@ export default function App() {
                 updateThresholds(() => DEFAULT_THRESHOLD_CONFIG);
                 showToast('Máximos y mínimos restablecidos.');
               }}
+            />
+          ) : activeView === 'mapa3d' ? (
+            <Warehouse3DView
+              items={enrichedItems}
+              ubicaciones={ubicaciones}
+              driveToken={driveToken}
+              onRequestConnectDrive={() => void handleConnectDrive()}
+              onDriveUnauthorized={handleDriveUnauthorized}
+              onOpenLightbox={handleOpenLightbox}
+              onSelectItem={(item) => setSelectedItemId(item.id)}
             />
           ) : (
             <AlertsAnalyticsView

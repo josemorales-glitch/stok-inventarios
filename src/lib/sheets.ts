@@ -1,15 +1,19 @@
 import type {
+  BasementQuadrantId,
   ColumnKey,
   ColumnMapping,
+  EnrichedInventoryItem,
   ParsedSheetPayload,
   RawInventoryRow,
   SheetTabInfo,
+  UbicacionRecord,
 } from '../types/inventory';
 
 export const DEFAULT_SPREADSHEET_ID =
   '12HZZb-Agf5v1k1fhXnMC8KviARNd-T-gX7bCLy2JsFg';
 export const DEFAULT_SHEET_TAB = 'existencias';
 export const DEFAULT_QR_TAB = 'QR';
+export const DEFAULT_UBICACIONES_TAB = 'ubicaciones';
 export const SPREADSHEET_EDIT_URL = `https://docs.google.com/spreadsheets/d/${DEFAULT_SPREADSHEET_ID}/edit`;
 
 export type SheetsErrorCode =
@@ -600,3 +604,473 @@ export const fetchQrCatalogInfo = async (
   }
 };
 
+const QUADRANT_IDS: BasementQuadrantId[] = [
+  'sotano1',
+  'sotano2',
+  'sotano3',
+  'sotano4',
+  'sotano5',
+  'sotano6',
+];
+
+const canonicalizeLocationKey = (raw: string): string =>
+  normalizeText(raw)
+    .replace(/\s+/g, '')
+    .replace(/sontano|zontano|zotano|sotan(?!o)/g, 'sotano');
+
+/**
+ * Normalizes warehouse/basement location strings (including common typos like
+ * "sontano 1", "Zontano 1", "sótano 2", "SR03", "SG04") into a canonical BasementQuadrantId.
+ */
+export const matchQuadrantFromText = (
+  rawText: string,
+): BasementQuadrantId | null => {
+  const norm = normalizeText(rawText);
+  if (!norm) return null;
+
+  const compact = canonicalizeLocationKey(rawText);
+
+  // Match explicit basement labels including spelling variants "sontano", "zontano", "zotano"
+  const basementMatch = compact.match(/(?:sotano|sot)([1-6])/);
+  if (basementMatch) {
+    return `sotano${basementMatch[1]}` as BasementQuadrantId;
+  }
+
+  // Match rack/gaveta codes like SR01..SR06 or SG01..SG06
+  const codeMatch =
+    compact.match(/^(?:sr|sg)0?([1-6])$/) || compact.match(/(?:sr|sg)0?([1-6])/);
+  if (codeMatch) {
+    return `sotano${codeMatch[1]}` as BasementQuadrantId;
+  }
+
+  // Match standalone "s1".."s6"
+  const shortMatch = norm.match(/\bs\s*([1-6])\b/);
+  if (shortMatch) {
+    return `sotano${shortMatch[1]}` as BasementQuadrantId;
+  }
+
+  return null;
+};
+
+/**
+ * Reads the "ubicaciones" tab (ALMACEN, RACK, LOCACION) from Google Sheets.
+ * "RACK" stores the location code and "ALMACEN" identifies which warehouse/zone it belongs to.
+ */
+export const fetchUbicaciones = async (
+  tabName: string = DEFAULT_UBICACIONES_TAB,
+): Promise<UbicacionRecord[] | null> => {
+  try {
+    const response = await fetch(
+      `/api/existencias?tab=${encodeURIComponent(tabName)}&_t=${Date.now()}`,
+      { cache: 'no-store' },
+    );
+    if (!response.ok) return null;
+
+    const json = (await response.json()) as { values?: string[][] };
+    const values = Array.isArray(json.values) ? json.values : [];
+    if (values.length === 0) return [];
+
+    // Locate the real header row (skips synthetic single-letter gviz column headers)
+    let headerIdx = 0;
+    for (let i = 0; i < Math.min(values.length, 5); i++) {
+      const row = values[i] || [];
+      const nonEmpty = row.map((c) => String(c ?? '').trim()).filter(Boolean);
+      const isSyntheticLetters =
+        nonEmpty.length > 0 && nonEmpty.every((c) => /^[A-Z]{1,2}$/.test(c));
+      if (!isSyntheticLetters && nonEmpty.length > 0) {
+        headerIdx = i;
+        break;
+      }
+    }
+
+    const headerRow = (values[headerIdx] || []).map((h) =>
+      normalizeText(String(h ?? '')),
+    );
+    const dataRows = values.slice(headerIdx + 1);
+
+    const almacenIdx = headerRow.findIndex((h) =>
+      ['almacen', 'ubicacion', 'zona', 'bodega'].some((kw) => h.includes(kw)),
+    );
+    const rackIdx = headerRow.findIndex((h) =>
+      ['rack', 'estante', 'gaveta', 'gabeta', 'codigo'].some((kw) =>
+        h.includes(kw),
+      ),
+    );
+    const locacionIdx = headerRow.findIndex((h) =>
+      ['locacion', 'posicion', 'nivel', 'detalle', 'lugar'].some((kw) =>
+        h.includes(kw),
+      ),
+    );
+
+    const aIdx = almacenIdx >= 0 ? almacenIdx : 0;
+    const rIdx = rackIdx >= 0 ? rackIdx : 1;
+    const lIdx = locacionIdx >= 0 ? locacionIdx : 2;
+
+    const records: UbicacionRecord[] = [];
+    for (const row of dataRows) {
+      const almacen = String(row?.[aIdx] ?? '').trim();
+      const rack = String(row?.[rIdx] ?? '').trim();
+      const locacion = String(row?.[lIdx] ?? '').trim();
+      if (!almacen && !rack && !locacion) continue;
+
+      // ALMACEN column defines the warehouse/zone; only fall back to RACK/LOCACION if ALMACEN is blank
+      const quadrantId =
+        matchQuadrantFromText(almacen) ??
+        (almacen ? null : matchQuadrantFromText(rack) ?? matchQuadrantFromText(locacion));
+
+      records.push({
+        almacen,
+        rack,
+        locacion,
+        quadrantId,
+      });
+    }
+
+    return records;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Resolves all basement quadrants where an inventory item is located.
+ * Priority:
+ * 1) Match item's location code against "RACK" (or "LOCACION") in the "ubicaciones" sheet → use its "ALMACEN".
+ * 2) Match item's location text against "ALMACEN" values in "ubicaciones" (handling accents/typos like "sontano 1").
+ * 3) Fallback direct match against basement quadrant patterns.
+ */
+export const resolveItemQuadrants = (
+  item: Pick<EnrichedInventoryItem, 'location'>,
+  ubicaciones: UbicacionRecord[],
+): BasementQuadrantId[] => {
+  const raw = (item.location || '').trim();
+  if (!raw) return [];
+
+  const parts = raw
+    .split(/[,;/|]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const matched = new Set<BasementQuadrantId>();
+
+  for (const part of parts) {
+    const partKey = canonicalizeLocationKey(part);
+    if (!partKey) continue;
+
+    let hitFromSheet = false;
+
+    // 1) Look up by RACK code or LOCACION inside the "ubicaciones" sheet first
+    for (const u of ubicaciones) {
+      if (!u.quadrantId) continue;
+      const rackKey = canonicalizeLocationKey(u.rack);
+      const locKey = canonicalizeLocationKey(u.locacion);
+      if (
+        (rackKey && (partKey === rackKey || partKey.includes(rackKey))) ||
+        (locKey && (partKey === locKey || partKey.includes(locKey)))
+      ) {
+        matched.add(u.quadrantId);
+        hitFromSheet = true;
+      }
+    }
+
+    // 2) Match directly against ALMACEN names declared in "ubicaciones"
+    if (!hitFromSheet) {
+      for (const u of ubicaciones) {
+        if (!u.quadrantId) continue;
+        const almacenKey = canonicalizeLocationKey(u.almacen);
+        if (
+          almacenKey &&
+          (partKey === almacenKey ||
+            partKey.includes(almacenKey) ||
+            almacenKey.includes(partKey))
+        ) {
+          matched.add(u.quadrantId);
+          hitFromSheet = true;
+        }
+      }
+    }
+
+    // 3) Fallback regex (covers typos like "sontano 1" even if ubicaciones is still loading)
+    if (!hitFromSheet) {
+      const direct = matchQuadrantFromText(part);
+      if (direct) {
+        matched.add(direct);
+      }
+    }
+  }
+
+  return QUADRANT_IDS.filter((id) => matched.has(id));
+};
+
+export interface GroupedUbicacion {
+  key: string;
+  label: string;
+  quadrantId: BasementQuadrantId | null;
+  racks: Array<{ rack: string; locacion: string }>;
+}
+
+export interface GroupedWarehouse {
+  key: string;
+  label: string;
+  isPrincipal3D: boolean;
+  locations: GroupedUbicacion[];
+}
+
+/**
+ * Extracts a shared warehouse prefix from an ALMACEN name so entries that start
+ * with the same base name (e.g. "sotano1", "sotano2", "bodega 1", "bodega 2")
+ * are automatically grouped into the same warehouse.
+ */
+export const getWarehousePrefixKey = (rawName: string): string => {
+  const norm = normalizeText(rawName).replace(/sontano|zontano|zotano|sotan(?!o)/g, 'sotano');
+  if (!norm) return '';
+
+  // Remove trailing numeric identifiers (e.g. "sotano 1" -> "sotano", "nave2" -> "nave")
+  const stripped = norm
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/(\D)\d+$/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (stripped) {
+    // Use the first significant word/prefix when names share the same starting token
+    return stripped.split(' ')[0];
+  }
+  return norm.replace(/\s+/g, '');
+};
+
+export const formatUbicacionDisplayName = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Sin nombre';
+  const key = canonicalizeLocationKey(trimmed);
+  const sotMatch = key.match(/^sotano([1-6])$/);
+  if (sotMatch) return `Sótano ${sotMatch[1]}`;
+
+  // Capitalize neatly while inserting a space before trailing numbers
+  const spaced = trimmed
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-zA-ZáéíóúÁÉÍÓÚñÑ])(\d)/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return spaced.replace(/\b\p{L}/gu, (ch) => ch.toUpperCase());
+};
+
+const formatWarehousePrefixLabel = (prefixKey: string, isPrincipal3D: boolean): string => {
+  if (isPrincipal3D && prefixKey === 'sotano') return 'Bodega Principal (Sótano)';
+  return prefixKey.charAt(0).toUpperCase() + prefixKey.slice(1);
+};
+
+/**
+ * Deduplicates rows from "ubicaciones" that share the same ALMACEN name and
+ * groups unique locations sharing the same starting prefix into one warehouse.
+ * Example: 8 rows (sotano1..sotano4 x SR/SG) -> 1 warehouse ("Sótano") with 4 unique locations.
+ */
+export const groupUbicacionesByWarehouse = (
+  ubicaciones: UbicacionRecord[],
+): GroupedWarehouse[] => {
+  const warehouseMap = new Map<
+    string,
+    {
+      key: string;
+      isPrincipal3D: boolean;
+      locMap: Map<string, GroupedUbicacion>;
+    }
+  >();
+
+  for (const rec of ubicaciones) {
+    const rawAlmacen = rec.almacen.trim();
+    if (!rawAlmacen && !rec.quadrantId) continue;
+
+    const locKey = rec.quadrantId ?? canonicalizeLocationKey(rawAlmacen);
+    if (!locKey) continue;
+
+    const isPrincipalLoc = rec.quadrantId !== null;
+    const prefixKey = isPrincipalLoc
+      ? 'sotano'
+      : getWarehousePrefixKey(rawAlmacen) || locKey;
+
+    if (!warehouseMap.has(prefixKey)) {
+      warehouseMap.set(prefixKey, {
+        key: prefixKey,
+        isPrincipal3D: isPrincipalLoc,
+        locMap: new Map(),
+      });
+    }
+
+    const wh = warehouseMap.get(prefixKey)!;
+    if (isPrincipalLoc) wh.isPrincipal3D = true;
+
+    if (!wh.locMap.has(locKey)) {
+      wh.locMap.set(locKey, {
+        key: locKey,
+        label: formatUbicacionDisplayName(rec.quadrantId ?? rawAlmacen),
+        quadrantId: rec.quadrantId,
+        racks: [],
+      });
+    }
+
+    const loc = wh.locMap.get(locKey)!;
+    const rackClean = rec.rack.trim();
+    const locClean = rec.locacion.trim();
+    if (rackClean || locClean) {
+      const rackSig = `${canonicalizeLocationKey(rackClean)}|${canonicalizeLocationKey(locClean)}`;
+      const exists = loc.racks.some(
+        (r) => `${canonicalizeLocationKey(r.rack)}|${canonicalizeLocationKey(r.locacion)}` === rackSig,
+      );
+      if (!exists) {
+        loc.racks.push({ rack: rackClean, locacion: locClean });
+      }
+    }
+  }
+
+  // Ensure the 4 basement quadrants always exist under the principal 3D warehouse
+  if (!warehouseMap.has('sotano')) {
+    warehouseMap.set('sotano', {
+      key: 'sotano',
+      isPrincipal3D: true,
+      locMap: new Map(),
+    });
+  }
+  const principalWh = warehouseMap.get('sotano')!;
+  for (const qId of QUADRANT_IDS) {
+    if (!principalWh.locMap.has(qId)) {
+      principalWh.locMap.set(qId, {
+        key: qId,
+        label: formatUbicacionDisplayName(qId),
+        quadrantId: qId,
+        racks: [],
+      });
+    }
+  }
+
+  const warehouses: GroupedWarehouse[] = Array.from(warehouseMap.values()).map((wh) => {
+    const locations = Array.from(wh.locMap.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, 'es', { numeric: true }),
+    );
+    return {
+      key: wh.key,
+      label: formatWarehousePrefixLabel(wh.key, wh.isPrincipal3D),
+      isPrincipal3D: wh.isPrincipal3D,
+      locations,
+    };
+  });
+
+  // Always keep principal 3D warehouse first
+  return warehouses.sort((a, b) => {
+    if (a.isPrincipal3D !== b.isPrincipal3D) return a.isPrincipal3D ? -1 : 1;
+    return a.label.localeCompare(b.label, 'es');
+  });
+};
+
+/**
+ * Matches inventory items belonging to a specific grouped location (by ALMACEN key,
+ * RACK code, or LOCACION value).
+ */
+export const itemMatchesGroupedLocation = (
+  item: Pick<EnrichedInventoryItem, 'location'>,
+  loc: GroupedUbicacion,
+): boolean => {
+  const raw = (item.location || '').trim();
+  if (!raw) return false;
+  const parts = raw
+    .split(/[,;/|]+/)
+    .map((p) => canonicalizeLocationKey(p))
+    .filter(Boolean);
+
+  for (const partKey of parts) {
+    if (partKey === loc.key || partKey.includes(loc.key)) {
+      return true;
+    }
+    for (const r of loc.racks) {
+      const rackKey = canonicalizeLocationKey(r.rack);
+      const lKey = canonicalizeLocationKey(r.locacion);
+      if (
+        (rackKey && (partKey === rackKey || partKey.includes(rackKey))) ||
+        (lKey && (partKey === lKey || partKey.includes(lKey)))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/**
+ * Returns unique warehouse names (ALMACEN column) added in the "ubicaciones" sheet
+ * beyond the 4 basement quadrants (sotano1..sotano4) of Bodega Principal.
+ */
+export const getExtraAlmacenesFromUbicaciones = (
+  ubicaciones: UbicacionRecord[],
+): Array<{ key: string; label: string; records: UbicacionRecord[] }> => {
+  const map = new Map<string, { key: string; label: string; records: UbicacionRecord[] }>();
+  for (const u of ubicaciones) {
+    if (u.quadrantId !== null) continue;
+    const rawAlmacen = u.almacen.trim();
+    if (!rawAlmacen) continue;
+    const key = canonicalizeLocationKey(rawAlmacen);
+    if (!key) continue;
+    if (!map.has(key)) {
+      map.set(key, { key, label: rawAlmacen, records: [] });
+    }
+    map.get(key)!.records.push(u);
+  }
+  return Array.from(map.values());
+};
+
+/**
+ * Matches inventory items belonging to a specific extra ALMACEN (from "ubicaciones" sheet)
+ * via its RACK codes, LOCACION codes, or ALMACEN name.
+ */
+export const itemMatchesExtraAlmacen = (
+  item: Pick<EnrichedInventoryItem, 'location'>,
+  almacenKey: string,
+  records: UbicacionRecord[],
+): boolean => {
+  const raw = (item.location || '').trim();
+  if (!raw) return false;
+  const parts = raw
+    .split(/[,;/|]+/)
+    .map((p) => canonicalizeLocationKey(p))
+    .filter(Boolean);
+
+  for (const partKey of parts) {
+    if (partKey === almacenKey || partKey.includes(almacenKey)) {
+      return true;
+    }
+    for (const u of records) {
+      const rackKey = canonicalizeLocationKey(u.rack);
+      const locKey = canonicalizeLocationKey(u.locacion);
+      if (
+        (rackKey && (partKey === rackKey || partKey.includes(rackKey))) ||
+        (locKey && (partKey === locKey || partKey.includes(locKey)))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+/**
+ * Matches rack/gaveta entries from the "ubicaciones" table referenced by an item's location text.
+ */
+export const resolveItemRackMatches = (
+  item: Pick<EnrichedInventoryItem, 'location'>,
+  ubicaciones: UbicacionRecord[],
+): string[] => {
+  const rawNorm = canonicalizeLocationKey(item.location || '');
+  if (!rawNorm) return [];
+
+  const matches: string[] = [];
+  for (const u of ubicaciones) {
+    const rackNorm = canonicalizeLocationKey(u.rack);
+    const locNorm = canonicalizeLocationKey(u.locacion);
+    if (rackNorm && rawNorm.includes(rackNorm)) {
+      matches.push(u.rack);
+    } else if (locNorm && rawNorm.includes(locNorm)) {
+      matches.push(u.locacion);
+    }
+  }
+  return Array.from(new Set(matches));
+};
