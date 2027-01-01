@@ -692,7 +692,6 @@ export default function App() {
               items={filteredItems}
               allItemsCount={enrichedItems.length}
               qrCatalogCount={qrCatalogCount}
-              headers={sheetData?.headers ?? []}
               summary={filteredSummary}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}

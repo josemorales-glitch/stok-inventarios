@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Search,
   SlidersHorizontal,
-  Table2,
   X,
 } from 'lucide-react';
 import type {
@@ -34,7 +33,6 @@ interface InventoryViewProps {
   items: EnrichedInventoryItem[];
   allItemsCount: number;
   qrCatalogCount: number | null;
-  headers: string[];
   summary: WarehouseSummary;
   searchQuery: string;
   onSearchChange: (q: string) => void;
@@ -67,7 +65,6 @@ export function InventoryView({
   items,
   allItemsCount,
   qrCatalogCount,
-  headers,
   summary,
   searchQuery,
   onSearchChange,
@@ -90,7 +87,6 @@ export function InventoryView({
 }: InventoryViewProps) {
   const [sortField, setSortField] = useState<SortField>('stock');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [rawView, setRawView] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
@@ -356,19 +352,6 @@ export function InventoryView({
 
             <button
               type="button"
-              onClick={() => setRawView((v) => !v)}
-              className={`h-10 inline-flex items-center gap-2 px-3.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                rawView
-                  ? 'bg-[#1D1633] border-[#7C3AED] text-[#DDD6FE]'
-                  : 'bg-[#0D0D14] border-[#232333] text-[#C2C3D6] hover:text-white hover:border-[#36364D]'
-              }`}
-            >
-              <Table2 className="w-3.5 h-3.5" />
-              <span>{rawView ? 'Vista resumida' : 'Columnas del Sheet'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={onOpenColumnMapping}
               className="h-10 inline-flex items-center gap-2 px-3.5 rounded-lg bg-[#0D0D14] border border-[#232333] text-xs font-medium text-[#C2C3D6] hover:text-white hover:border-[#36364D] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -472,45 +455,6 @@ export function InventoryView({
                 </button>
               )}
             </div>
-          ) : rawView ? (
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[#1E1E2C] bg-[#0A0A10]">
-                  {headers.map((h) => (
-                    <th
-                      key={h}
-                      className="px-4 py-3 text-xs font-semibold text-[#A6A7BD] whitespace-nowrap"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                  <th className="px-4 py-3 text-xs font-semibold text-[#A6A7BD] whitespace-nowrap">
-                    Estado
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#171723]">
-                {paginatedItems.map((item) => (
-                  <tr
-                    key={item.id}
-                    onClick={() => onSelectItem(item)}
-                    className="hover:bg-[#141421] transition-colors cursor-pointer"
-                  >
-                    {headers.map((h) => (
-                      <td
-                        key={h}
-                        className="px-4 py-2.5 text-sm text-[#E4E4F0] whitespace-nowrap max-w-[260px] truncate"
-                      >
-                        {item.cells[h] || '—'}
-                      </td>
-                    ))}
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      <StatusText status={item.status} compact />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           ) : (
             <table className="w-full text-left border-collapse">
               <thead>

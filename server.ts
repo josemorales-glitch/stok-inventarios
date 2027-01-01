@@ -2,6 +2,14 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  deriveWebhookSecret,
+  getTelegramWebhookInfo,
+  queryInventory,
+  sendTelegramMessage,
+  setTelegramWebhook,
+  verifyWebhookSecret,
+} from './server/telegramBot.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -244,6 +252,163 @@ app.get('/api/image', async (req, res) => {
   }
 });
 
+const resolvePublicBaseUrl = (req: express.Request): string | null => {
+  const candidates: string[] = [];
+  const envAppUrl = (process.env.APP_URL ?? '').trim();
+  if (envAppUrl && envAppUrl !== 'MY_APP_URL') {
+    candidates.push(envAppUrl);
+  }
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const hostHeader =
+    typeof forwardedHost === 'string'
+      ? forwardedHost.split(',')[0].trim()
+      : typeof req.headers.host === 'string'
+      ? req.headers.host.trim()
+      : '';
+  if (hostHeader) {
+    candidates.push(`https://${hostHeader}`);
+  }
+
+  for (const raw of candidates) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:') continue;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host.endsWith('.local')
+      ) {
+        continue;
+      }
+      return parsed.origin;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+};
+
+app.use('/api/telegram', express.json({ limit: '256kb' }));
+
+app.get('/api/telegram/status', async (req, res) => {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+  const publicBase = resolvePublicBaseUrl(req);
+  const expectedWebhookUrl = publicBase ? `${publicBase}/api/telegram/webhook` : null;
+
+  let activeWebhookUrl: string | null = null;
+  let pendingUpdateCount = 0;
+
+  if (botToken) {
+    try {
+      const info = await getTelegramWebhookInfo(botToken);
+      if (info.ok) {
+        activeWebhookUrl = info.url || null;
+        pendingUpdateCount = info.pendingUpdateCount ?? 0;
+      }
+    } catch {
+      activeWebhookUrl = null;
+    }
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    configured: botToken.length > 0,
+    expectedWebhookUrl,
+    activeWebhookUrl,
+    pendingUpdateCount,
+    webhookMatches:
+      Boolean(expectedWebhookUrl) &&
+      Boolean(activeWebhookUrl) &&
+      activeWebhookUrl === expectedWebhookUrl,
+  });
+});
+
+app.post('/api/telegram/setup', async (req, res) => {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+  if (!botToken) {
+    res.status(400).json({
+      ok: false,
+      error:
+        'Configura TELEGRAM_BOT_TOKEN en los Secrets del servidor antes de activar el webhook.',
+    });
+    return;
+  }
+
+  const publicBase = resolvePublicBaseUrl(req);
+  if (!publicBase) {
+    res.status(400).json({
+      ok: false,
+      error:
+        'Se requiere una URL pública HTTPS (APP_URL) para registrar el webhook en Telegram.',
+    });
+    return;
+  }
+
+  const webhookUrl = `${publicBase}/api/telegram/webhook`;
+  try {
+    const result = await setTelegramWebhook(
+      botToken,
+      webhookUrl,
+      deriveWebhookSecret(botToken),
+    );
+    if (!result.ok) {
+      res.status(502).json({
+        ok: false,
+        error: result.description || 'Telegram rechazó el registro del webhook.',
+      });
+      return;
+    }
+    res.status(200).json({
+      ok: true,
+      webhookUrl,
+    });
+  } catch {
+    res.status(502).json({
+      ok: false,
+      error: 'No se pudo conectar con la API de Telegram.',
+    });
+  }
+});
+
+app.post('/api/telegram/webhook', async (req, res) => {
+  const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+  if (!botToken) {
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  const receivedSecret = req.headers['x-telegram-bot-api-secret-token'];
+  const secretHeader = typeof receivedSecret === 'string' ? receivedSecret : undefined;
+  if (!verifyWebhookSecret(secretHeader, deriveWebhookSecret(botToken))) {
+    res.status(401).json({ ok: false });
+    return;
+  }
+
+  const message = req.body?.message ?? req.body?.edited_message;
+  const chatId = message?.chat?.id;
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+
+  if ((typeof chatId !== 'number' && typeof chatId !== 'string') || !text) {
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  try {
+    const result = await queryInventory(text);
+    await sendTelegramMessage(botToken, chatId, result.replyHtml);
+  } catch {
+    await sendTelegramMessage(
+      botToken,
+      chatId,
+      'No pude consultar las existencias en este momento. Intenta de nuevo en unos segundos.',
+    ).catch(() => {});
+  }
+
+  res.status(200).json({ ok: true });
+});
+
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
 
@@ -269,6 +434,31 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`STOK SUMMA IGNIS server listening on http://localhost:${PORT}`);
+    const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+    const envAppUrl = (process.env.APP_URL ?? '').trim();
+    if (botToken && envAppUrl && envAppUrl !== 'MY_APP_URL') {
+      try {
+        const parsed = new URL(envAppUrl);
+        const host = parsed.hostname.toLowerCase();
+        if (
+          parsed.protocol === 'https:' &&
+          host !== 'localhost' &&
+          host !== '127.0.0.1' &&
+          host !== '0.0.0.0'
+        ) {
+          const webhookUrl = `${parsed.origin}/api/telegram/webhook`;
+          void setTelegramWebhook(botToken, webhookUrl, deriveWebhookSecret(botToken))
+            .then((result) => {
+              if (result.ok) {
+                console.log('Telegram webhook synchronized.');
+              }
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
   });
 }
 
