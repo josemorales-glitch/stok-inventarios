@@ -386,12 +386,17 @@ export function InventoryView({
                       <input
                         type="checkbox"
                         aria-label="Seleccionar todos los productos de esta página"
-                        checked={
-                          paginatedItems.length > 0 &&
-                          paginatedItems.every(
-                            (it) => orderQuantities[it.id] !== undefined,
-                          )
-                        }
+                        checked={(() => {
+                          const selectable = paginatedItems.filter(
+                            (it) => Math.floor(it.stock) > 0,
+                          );
+                          return (
+                            selectable.length > 0 &&
+                            selectable.every(
+                              (it) => orderQuantities[it.id] !== undefined,
+                            )
+                          );
+                        })()}
                         onChange={(e) =>
                           onToggleSelectPage(paginatedItems, e.target.checked)
                         }
@@ -497,8 +502,11 @@ export function InventoryView({
                       : item.status === 'exceso'
                       ? 'bg-[#8B5CF6]'
                       : 'bg-emerald-500';
+                  const maxStock = Math.max(0, Math.floor(item.stock));
+                  const isOutOfStock = maxStock <= 0;
                   const isSelected = orderQuantities[item.id] !== undefined;
                   const qtyValue = orderQuantities[item.id] ?? 1;
+                  const atMax = qtyValue >= maxStock;
                   return (
                     <tr
                       key={item.id}
@@ -556,44 +564,71 @@ export function InventoryView({
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isSelected ? (
-                          <div className="inline-flex items-center rounded-md border border-[#8B5CF6]/70 bg-[#090910] overflow-hidden">
-                            <button
-                              type="button"
-                              aria-label={`Disminuir cantidad de ${item.name}`}
-                              onClick={() => {
-                                if (qtyValue <= 1) {
-                                  onToggleOrderItem(item);
-                                } else {
-                                  onSetOrderQty(item.id, qtyValue - 1);
+                          <div className="inline-flex flex-col items-end gap-0.5">
+                            <div className="inline-flex items-center rounded-md border border-[#8B5CF6]/70 bg-[#090910] overflow-hidden">
+                              <button
+                                type="button"
+                                aria-label={`Disminuir cantidad de ${item.name}`}
+                                onClick={() => {
+                                  if (qtyValue <= 1) {
+                                    onToggleOrderItem(item);
+                                  } else {
+                                    onSetOrderQty(item.id, qtyValue - 1);
+                                  }
+                                }}
+                                className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                max={maxStock}
+                                value={qtyValue}
+                                aria-label={`Cantidad pedida de ${item.name}`}
+                                onChange={(e) => {
+                                  const n = Math.floor(Number(e.target.value));
+                                  onSetOrderQty(
+                                    item.id,
+                                    Number.isFinite(n) && n >= 1 ? n : 1,
+                                  );
+                                }}
+                                className="w-11 h-8 px-1 bg-transparent text-center font-mono-num text-xs font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={atMax}
+                                aria-label={`Aumentar cantidad de ${item.name}`}
+                                title={
+                                  atMax
+                                    ? `Máximo disponible: ${formatNumber(maxStock)}`
+                                    : undefined
                                 }
-                              }}
-                              className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <input
-                              type="number"
-                              min={1}
-                              value={qtyValue}
-                              aria-label={`Cantidad pedida de ${item.name}`}
-                              onChange={(e) => {
-                                const n = Math.floor(Number(e.target.value));
-                                onSetOrderQty(
-                                  item.id,
-                                  Number.isFinite(n) && n >= 1 ? n : 1,
-                                );
-                              }}
-                              className="w-11 h-8 px-1 bg-transparent text-center font-mono-num text-xs font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            />
-                            <button
-                              type="button"
-                              aria-label={`Aumentar cantidad de ${item.name}`}
-                              onClick={() => onSetOrderQty(item.id, qtyValue + 1)}
-                              className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
+                                onClick={() =>
+                                  onSetOrderQty(
+                                    item.id,
+                                    Math.min(maxStock, qtyValue + 1),
+                                  )
+                                }
+                                className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#C4B5FD] transition-colors cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                            {atMax && (
+                              <span className="text-[10px] text-amber-300/90 font-mono-num leading-none">
+                                Máx. {formatNumber(maxStock)}
+                              </span>
+                            )}
                           </div>
+                        ) : isOutOfStock ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="h-8 px-2.5 inline-flex items-center gap-1 rounded-md border border-[#1E1E2E] bg-[#0D0D14] text-[11px] font-medium text-[#5A5C75] cursor-not-allowed"
+                          >
+                            <span>Sin stock</span>
+                          </button>
                         ) : (
                           <button
                             type="button"

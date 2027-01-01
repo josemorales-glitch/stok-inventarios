@@ -397,8 +397,37 @@ export default function App() {
     [],
   );
 
+  // Keep saved order quantities within live available stock
+  useEffect(() => {
+    if (enrichedItems.length === 0) return;
+    const stockById = new Map(
+      enrichedItems.map((item) => [item.id, Math.max(0, Math.floor(item.stock))]),
+    );
+    setOrderQuantities((prev) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const [id, qty] of Object.entries(prev)) {
+        const available = stockById.get(id);
+        if (available === undefined || available <= 0) {
+          changed = true;
+          continue;
+        }
+        const clamped = Math.min(available, Math.max(1, Math.floor(qty)));
+        if (clamped !== qty) {
+          changed = true;
+        }
+        next[id] = clamped;
+      }
+      return changed ? next : prev;
+    });
+  }, [enrichedItems]);
+
   const orderItems = useMemo(
-    () => enrichedItems.filter((item) => orderQuantities[item.id] !== undefined),
+    () =>
+      enrichedItems.filter(
+        (item) =>
+          orderQuantities[item.id] !== undefined && Math.floor(item.stock) > 0,
+      ),
     [enrichedItems, orderQuantities],
   );
 
@@ -411,28 +440,66 @@ export default function App() {
     [orderItems, orderQuantities],
   );
 
-  const handleToggleOrderItem = useCallback((item: EnrichedInventoryItem) => {
-    setOrderQuantities((prev) => {
-      if (prev[item.id] !== undefined) {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
+  const handleToggleOrderItem = useCallback(
+    (item: EnrichedInventoryItem) => {
+      const available = Math.max(0, Math.floor(item.stock));
+      let blockedOutOfStock = false;
+      setOrderQuantities((prev) => {
+        if (prev[item.id] !== undefined) {
+          const next = { ...prev };
+          delete next[item.id];
+          return next;
+        }
+        if (available <= 0) {
+          blockedOutOfStock = true;
+          return prev;
+        }
+        return { ...prev, [item.id]: 1 };
+      });
+      if (blockedOutOfStock) {
+        showToast(`No hay existencias disponibles de ${item.name}.`);
       }
-      return { ...prev, [item.id]: 1 };
-    });
-  }, []);
+    },
+    [showToast],
+  );
 
-  const handleSetOrderQty = useCallback((itemId: string, qty: number) => {
-    const safeQty = Math.max(1, Math.floor(qty));
-    setOrderQuantities((prev) => ({ ...prev, [itemId]: safeQty }));
-  }, []);
+  const handleSetOrderQty = useCallback(
+    (itemId: string, qty: number) => {
+      const item = enrichedItems.find((i) => i.id === itemId);
+      const available = item ? Math.max(0, Math.floor(item.stock)) : 0;
+      if (!item || available <= 0) {
+        setOrderQuantities((prev) => {
+          if (prev[itemId] === undefined) return prev;
+          const next = { ...prev };
+          delete next[itemId];
+          return next;
+        });
+        showToast('No hay existencias disponibles para este producto.');
+        return;
+      }
+      const requested = Math.floor(qty);
+      const safeQty = Math.min(available, Math.max(1, requested));
+      setOrderQuantities((prev) => ({ ...prev, [itemId]: safeQty }));
+      if (requested > available) {
+        showToast(
+          `Solo hay ${available} ${available === 1 ? 'unidad disponible' : 'unidades disponibles'} de ${item.name}.`,
+        );
+      }
+    },
+    [enrichedItems, showToast],
+  );
 
   const handleToggleSelectPage = useCallback(
     (pageItems: EnrichedInventoryItem[], select: boolean) => {
+      let skippedOutOfStock = 0;
       setOrderQuantities((prev) => {
         const next = { ...prev };
         if (select) {
           for (const item of pageItems) {
+            if (Math.floor(item.stock) <= 0) {
+              skippedOutOfStock += 1;
+              continue;
+            }
             if (next[item.id] === undefined) {
               next[item.id] = 1;
             }
@@ -444,8 +511,13 @@ export default function App() {
         }
         return next;
       });
+      if (select && skippedOutOfStock > 0) {
+        showToast(
+          `Se omitieron ${skippedOutOfStock} ${skippedOutOfStock === 1 ? 'producto sin existencias' : 'productos sin existencias'}.`,
+        );
+      }
     },
-    [],
+    [showToast],
   );
 
   const handleClearOrder = useCallback(() => {

@@ -187,75 +187,117 @@ export function ProductDetailDrawer({
           </div>
 
           {/* Warehouse order control */}
-          <div className="pb-6 border-b border-[#1C1C29] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white">
-                Pedido para almacén
-              </h3>
-              {orderQty !== undefined && (
-                <span className="font-mono-num text-xs text-[#C4B5FD]">
-                  Incluido ({formatNumber(orderQty)} pzas)
-                </span>
-              )}
-            </div>
-
-            {orderQty !== undefined ? (
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <div className="inline-flex items-center rounded-lg border border-[#8B5CF6]/70 bg-[#07070B] overflow-hidden">
-                  <button
-                    type="button"
-                    aria-label="Disminuir cantidad"
-                    onClick={() => {
-                      if (orderQty <= 1) {
-                        onToggleOrderItem(item);
-                      } else {
-                        onSetOrderQty(item.id, orderQty - 1);
-                      }
-                    }}
-                    className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <input
-                    type="number"
-                    min={1}
-                    value={orderQty}
-                    aria-label="Cantidad para pedido"
-                    onChange={(e) => {
-                      const n = Math.floor(Number(e.target.value));
-                      onSetOrderQty(item.id, Number.isFinite(n) && n >= 1 ? n : 1);
-                    }}
-                    className="w-16 h-10 px-2 bg-transparent text-center font-mono-num text-sm font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  <button
-                    type="button"
-                    aria-label="Aumentar cantidad"
-                    onClick={() => onSetOrderQty(item.id, orderQty + 1)}
-                    className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+          {(() => {
+            const maxStock = Math.max(0, Math.floor(item.stock));
+            const isOutOfStock = maxStock <= 0;
+            const atMax = orderQty !== undefined && orderQty >= maxStock;
+            return (
+              <div className="pb-6 border-b border-[#1C1C29] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-white">
+                    Pedido para almacén
+                  </h3>
+                  {orderQty !== undefined ? (
+                    <span className="font-mono-num text-xs text-[#C4B5FD]">
+                      Incluido ({formatNumber(orderQty)} de {formatNumber(maxStock)} pzas)
+                    </span>
+                  ) : (
+                    <span className="font-mono-num text-xs text-[#7D7F98]">
+                      Disponible: {formatNumber(maxStock)}
+                    </span>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleOrderItem(item)}
-                  className="h-10 inline-flex items-center gap-2 px-3.5 text-xs font-medium text-[#D7D8E6] hover:text-white border border-[#2C2C40] rounded-lg hover:bg-[#191926] transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Quitar del pedido</span>
-                </button>
+
+                {orderQty !== undefined ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <div className="inline-flex items-center rounded-lg border border-[#8B5CF6]/70 bg-[#07070B] overflow-hidden">
+                        <button
+                          type="button"
+                          aria-label="Disminuir cantidad"
+                          onClick={() => {
+                            if (orderQty <= 1) {
+                              onToggleOrderItem(item);
+                            } else {
+                              onSetOrderQty(item.id, orderQty - 1);
+                            }
+                          }}
+                          className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          max={maxStock}
+                          value={orderQty}
+                          aria-label="Cantidad para pedido"
+                          onChange={(e) => {
+                            const n = Math.floor(Number(e.target.value));
+                            onSetOrderQty(
+                              item.id,
+                              Number.isFinite(n) && n >= 1 ? n : 1,
+                            );
+                          }}
+                          className="w-16 h-10 px-2 bg-transparent text-center font-mono-num text-sm font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={atMax}
+                          aria-label="Aumentar cantidad"
+                          title={
+                            atMax
+                              ? `Máximo disponible: ${formatNumber(maxStock)}`
+                              : undefined
+                          }
+                          onClick={() =>
+                            onSetOrderQty(
+                              item.id,
+                              Math.min(maxStock, orderQty + 1),
+                            )
+                          }
+                          className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#C4B5FD] transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleOrderItem(item)}
+                        className="h-10 inline-flex items-center gap-2 px-3.5 text-xs font-medium text-[#D7D8E6] hover:text-white border border-[#2C2C40] rounded-lg hover:bg-[#191926] transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar del pedido</span>
+                      </button>
+                    </div>
+                    {atMax && (
+                      <p className="text-xs text-amber-300/90">
+                        Alcanzaste el máximo disponible en stock ({formatNumber(maxStock)}).
+                      </p>
+                    )}
+                  </div>
+                ) : isOutOfStock ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#6F718A] bg-[#12121D] border border-[#232333] rounded-lg cursor-not-allowed"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span>Sin existencias</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onToggleOrderItem(item)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg transition-colors cursor-pointer"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span>Agregar al pedido</span>
+                  </button>
+                )}
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onToggleOrderItem(item)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg transition-colors cursor-pointer"
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                <span>Agregar al pedido</span>
-              </button>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Inline min/max override */}
           <div className="pb-6 border-b border-[#1C1C29]">
