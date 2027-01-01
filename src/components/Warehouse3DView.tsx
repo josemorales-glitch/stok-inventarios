@@ -361,9 +361,7 @@ export function Warehouse3DView({
             {/* Subtle hint when additional warehouses have not been added yet */}
             {groupedWarehouses.length < 3 && (
               <div className="h-9 inline-flex items-center gap-2 px-3 rounded-lg border border-dashed border-[#262638] text-[11px] text-[#6F718A] whitespace-nowrap shrink-0">
-                <span>
-                  Nuevos prefijos en <strong className="text-[#9899B0] font-medium">ALMACEN</strong> crean otra bodega
-                </span>
+                <span>Nuevos almacenes próximamente</span>
               </div>
             )}
           </div>
