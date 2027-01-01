@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  deleteTelegramWebhook,
   deriveWebhookSecret,
+  fetchTelegramUpdates,
   getTelegramWebhookInfo,
   queryInventory,
   sendTelegramMessage,
@@ -290,15 +292,37 @@ const resolvePublicBaseUrl = (req: express.Request): string | null => {
   return null;
 };
 
+const PRODUCTION_WEBHOOK_URL =
+  'https://stok-inventarios.netlify.app/api/telegram/webhook';
+
+const checkNetlifyBotConfigured = async (): Promise<boolean> => {
+  try {
+    const res = await fetch(PRODUCTION_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(5000),
+    });
+    // When TELEGRAM_BOT_TOKEN is configured on Netlify, missing secret header returns 401
+    return res.status === 401;
+  } catch {
+    return false;
+  }
+};
+
 app.use('/api/telegram', express.json({ limit: '256kb' }));
+
+let telegramPollingActive = false;
 
 app.get('/api/telegram/status', async (req, res) => {
   const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
   const publicBase = resolvePublicBaseUrl(req);
-  const expectedWebhookUrl = publicBase ? `${publicBase}/api/telegram/webhook` : null;
+  const expectedWebhookUrl = PRODUCTION_WEBHOOK_URL || (publicBase ? `${publicBase}/api/telegram/webhook` : null);
 
   let activeWebhookUrl: string | null = null;
   let pendingUpdateCount = 0;
+  let lastErrorMessage: string | null = null;
+  const netlifyConfigured = await checkNetlifyBotConfigured();
 
   if (botToken) {
     try {
@@ -306,6 +330,7 @@ app.get('/api/telegram/status', async (req, res) => {
       if (info.ok) {
         activeWebhookUrl = info.url || null;
         pendingUpdateCount = info.pendingUpdateCount ?? 0;
+        lastErrorMessage = info.lastErrorMessage || null;
       }
     } catch {
       activeWebhookUrl = null;
@@ -315,9 +340,12 @@ app.get('/api/telegram/status', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({
     configured: botToken.length > 0,
+    netlifyConfigured,
+    mode: telegramPollingActive ? 'polling' : 'webhook',
     expectedWebhookUrl,
     activeWebhookUrl,
     pendingUpdateCount,
+    lastErrorMessage,
     webhookMatches:
       Boolean(expectedWebhookUrl) &&
       Boolean(activeWebhookUrl) &&
@@ -325,7 +353,7 @@ app.get('/api/telegram/status', async (req, res) => {
   });
 });
 
-app.post('/api/telegram/setup', async (req, res) => {
+app.post('/api/telegram/setup', async (_req, res) => {
   const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
   if (!botToken) {
     res.status(400).json({
@@ -336,17 +364,17 @@ app.post('/api/telegram/setup', async (req, res) => {
     return;
   }
 
-  const publicBase = resolvePublicBaseUrl(req);
-  if (!publicBase) {
+  const netlifyConfigured = await checkNetlifyBotConfigured();
+  if (!netlifyConfigured) {
     res.status(400).json({
       ok: false,
       error:
-        'Se requiere una URL pública HTTPS (APP_URL) para registrar el webhook en Telegram.',
+        'Falta configurar TELEGRAM_BOT_TOKEN en las variables de entorno de Netlify y redesplegar.',
     });
     return;
   }
 
-  const webhookUrl = `${publicBase}/api/telegram/webhook`;
+  const webhookUrl = PRODUCTION_WEBHOOK_URL;
   try {
     const result = await setTelegramWebhook(
       botToken,
@@ -360,6 +388,7 @@ app.post('/api/telegram/setup', async (req, res) => {
       });
       return;
     }
+    telegramPollingActive = false;
     res.status(200).json({
       ok: true,
       webhookUrl,
@@ -435,31 +464,94 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`STOK SUMMA IGNIS server listening on http://localhost:${PORT}`);
     const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
-    const envAppUrl = (process.env.APP_URL ?? '').trim();
-    if (botToken && envAppUrl && envAppUrl !== 'MY_APP_URL') {
-      try {
-        const parsed = new URL(envAppUrl);
-        const host = parsed.hostname.toLowerCase();
-        if (
-          parsed.protocol === 'https:' &&
-          host !== 'localhost' &&
-          host !== '127.0.0.1' &&
-          host !== '0.0.0.0'
-        ) {
-          const webhookUrl = `${parsed.origin}/api/telegram/webhook`;
-          void setTelegramWebhook(botToken, webhookUrl, deriveWebhookSecret(botToken))
-            .then((result) => {
-              if (result.ok) {
-                console.log('Telegram webhook synchronized.');
-              }
-            })
-            .catch(() => {});
-        }
-      } catch {
-        // Ignore malformed APP_URL
-      }
+    if (botToken) {
+      void startTelegramPolling(botToken);
     }
   });
+}
+
+async function startTelegramPolling(botToken: string) {
+  if (telegramPollingActive) return;
+  telegramPollingActive = true;
+
+  const isPreviewWebhook = (url: string): boolean => {
+    if (!url) return true;
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return (
+        host.includes('ais-dev-') ||
+        host.includes('ais-pre-') ||
+        host === 'localhost' ||
+        host === '127.0.0.1'
+      );
+    } catch {
+      return true;
+    }
+  };
+
+  // Prefer the always-on Netlify production webhook as soon as TELEGRAM_BOT_TOKEN is configured there
+  try {
+    const netlifyReady = await checkNetlifyBotConfigured();
+    if (netlifyReady) {
+      const reg = await setTelegramWebhook(
+        botToken,
+        PRODUCTION_WEBHOOK_URL,
+        deriveWebhookSecret(botToken),
+      );
+      if (reg.ok) {
+        console.log('Telegram webhook linked to Netlify 24/7.');
+        telegramPollingActive = false;
+        return;
+      }
+    }
+
+    const info = await getTelegramWebhookInfo(botToken);
+    if (info.ok && info.url && !isPreviewWebhook(info.url)) {
+      console.log('External Telegram webhook detected; skipping polling mode.');
+      telegramPollingActive = false;
+      return;
+    }
+    if (info.ok && info.url) {
+      await deleteTelegramWebhook(botToken, false);
+    }
+  } catch {
+    // Proceed to polling retry loop
+  }
+
+  console.log('Telegram bot polling active.');
+  let offset = 0;
+
+  while (telegramPollingActive) {
+    try {
+      const batch = await fetchTelegramUpdates(botToken, offset, 25);
+      if (!batch.ok) {
+        await new Promise((r) => setTimeout(r, batch.status === 409 ? 15000 : 4000));
+        continue;
+      }
+
+      for (const update of batch.updates) {
+        offset = update.update_id + 1;
+        const msg = update.message ?? update.edited_message;
+        const chatId = msg?.chat?.id;
+        const text = typeof msg?.text === 'string' ? msg.text.trim() : '';
+        if ((typeof chatId !== 'number' && typeof chatId !== 'string') || !text) {
+          continue;
+        }
+        try {
+          const reply = await queryInventory(text);
+          await sendTelegramMessage(botToken, chatId, reply.replyHtml);
+        } catch {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            'No pude consultar las existencias en este momento. Intenta de nuevo en unos segundos.',
+          ).catch(() => {});
+        }
+      }
+    } catch {
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
 }
 
 void startServer();

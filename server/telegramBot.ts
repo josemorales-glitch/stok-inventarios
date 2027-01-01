@@ -811,12 +811,21 @@ export async function setTelegramWebhook(
 
 export async function getTelegramWebhookInfo(
   botToken: string,
-): Promise<{ ok: boolean; url?: string; pendingUpdateCount?: number }> {
+): Promise<{
+  ok: boolean;
+  url?: string;
+  pendingUpdateCount?: number;
+  lastErrorMessage?: string;
+}> {
   const endpoint = `https://api.telegram.org/bot${botToken}/getWebhookInfo`;
   const res = await fetch(endpoint, { method: 'GET' });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
-    result?: { url?: string; pending_update_count?: number };
+    result?: {
+      url?: string;
+      pending_update_count?: number;
+      last_error_message?: string;
+    };
   };
   if (!res.ok || !data.ok) return { ok: false };
   return {
@@ -826,5 +835,61 @@ export async function getTelegramWebhookInfo(
       typeof data.result?.pending_update_count === 'number'
         ? data.result.pending_update_count
         : 0,
+    lastErrorMessage:
+      typeof data.result?.last_error_message === 'string'
+        ? data.result.last_error_message
+        : undefined,
+  };
+}
+
+export async function deleteTelegramWebhook(
+  botToken: string,
+  dropPendingUpdates = false,
+): Promise<boolean> {
+  const endpoint = `https://api.telegram.org/bot${botToken}/deleteWebhook`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ drop_pending_updates: dropPendingUpdates }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
+  return Boolean(res.ok && data.ok);
+}
+
+export interface TelegramUpdate {
+  update_id: number;
+  message?: {
+    chat?: { id?: number | string };
+    text?: string;
+  };
+  edited_message?: {
+    chat?: { id?: number | string };
+    text?: string;
+  };
+}
+
+export async function fetchTelegramUpdates(
+  botToken: string,
+  offset: number,
+  timeoutSec = 25,
+): Promise<{ ok: boolean; status: number; updates: TelegramUpdate[] }> {
+  const endpoint = `https://api.telegram.org/bot${botToken}/getUpdates?timeout=${timeoutSec}&offset=${offset}&allowed_updates=${encodeURIComponent(
+    JSON.stringify(['message', 'edited_message']),
+  )}`;
+  const res = await fetch(endpoint, {
+    method: 'GET',
+    signal: AbortSignal.timeout((timeoutSec + 10) * 1000),
+  });
+  if (!res.ok) {
+    return { ok: false, status: res.status, updates: [] };
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    result?: TelegramUpdate[];
+  };
+  return {
+    ok: Boolean(data.ok),
+    status: res.status,
+    updates: Array.isArray(data.result) ? data.result : [],
   };
 }

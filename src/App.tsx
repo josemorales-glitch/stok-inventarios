@@ -67,14 +67,14 @@ const NAV_ITEMS: Array<{
   Icon: typeof Boxes;
 }> = [
   { id: 'existencias', label: 'Existencias', Icon: Boxes },
-  { id: 'ocupacion', label: 'Porcentaje almacén', Icon: Gauge },
+  { id: 'ocupacion', label: 'Indicadores', Icon: Gauge },
   { id: 'alertas', label: 'Alertas y analítica', Icon: AlertTriangle },
   { id: 'mapa3d', label: 'Almacenes', Icon: Box },
 ];
 
 const VIEW_TITLE: Record<AppView, string> = {
   existencias: 'Existencias',
-  ocupacion: 'Porcentaje de almacén',
+  ocupacion: 'Indicadores',
   alertas: 'Alertas y analítica',
   mapa3d: 'Almacenes',
 };
@@ -120,6 +120,38 @@ export default function App() {
   >('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [locationFilter, setLocationFilter] = useState('all');
+
+  // Warehouse order cart (item.id -> requested qty)
+  const [orderQuantities, setOrderQuantities] = useState<Record<string, number>>(
+    () => {
+      try {
+        const raw = window.localStorage.getItem('stok_summa_order_v1');
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object') return {};
+        const clean: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 1) {
+            clean[k] = Math.floor(v);
+          }
+        }
+        return clean;
+      } catch {
+        return {};
+      }
+    },
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'stok_summa_order_v1',
+        JSON.stringify(orderQuantities),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [orderQuantities]);
 
   // Drawers & Lightbox
   const [mappingDrawerOpen, setMappingDrawerOpen] = useState(false);
@@ -343,11 +375,6 @@ export default function App() {
     [enrichedItems, thresholds.warehouseCapacity],
   );
 
-  const filteredSummary = useMemo(
-    () => computeWarehouseSummary(filteredItems, thresholds.warehouseCapacity),
-    [filteredItems, thresholds.warehouseCapacity],
-  );
-
   const categoryBreakdowns = useMemo(
     () => computeCategoryBreakdowns(enrichedItems),
     [enrichedItems],
@@ -370,39 +397,91 @@ export default function App() {
     [],
   );
 
+  const orderItems = useMemo(
+    () => enrichedItems.filter((item) => orderQuantities[item.id] !== undefined),
+    [enrichedItems, orderQuantities],
+  );
+
+  const totalOrderUnits = useMemo(
+    () =>
+      orderItems.reduce(
+        (sum, item) => sum + (orderQuantities[item.id] ?? 0),
+        0,
+      ),
+    [orderItems, orderQuantities],
+  );
+
+  const handleToggleOrderItem = useCallback((item: EnrichedInventoryItem) => {
+    setOrderQuantities((prev) => {
+      if (prev[item.id] !== undefined) {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      }
+      return { ...prev, [item.id]: 1 };
+    });
+  }, []);
+
+  const handleSetOrderQty = useCallback((itemId: string, qty: number) => {
+    const safeQty = Math.max(1, Math.floor(qty));
+    setOrderQuantities((prev) => ({ ...prev, [itemId]: safeQty }));
+  }, []);
+
+  const handleToggleSelectPage = useCallback(
+    (pageItems: EnrichedInventoryItem[], select: boolean) => {
+      setOrderQuantities((prev) => {
+        const next = { ...prev };
+        if (select) {
+          for (const item of pageItems) {
+            if (next[item.id] === undefined) {
+              next[item.id] = 1;
+            }
+          }
+        } else {
+          for (const item of pageItems) {
+            delete next[item.id];
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleClearOrder = useCallback(() => {
+    setOrderQuantities({});
+    showToast('Pedido limpiado.');
+  }, [showToast]);
+
   const handleExportExcel = () => {
-    const rowsToExport =
-      activeView === 'existencias' ? filteredItems : enrichedItems;
-    const summaryToExport =
-      activeView === 'existencias' ? filteredSummary : fullSummary;
-    if (rowsToExport.length === 0) {
-      showToast('No hay registros para exportar.');
+    if (orderItems.length === 0) {
+      showToast('Selecciona al menos un producto para descargar tu pedido.');
       return;
     }
     exportInventoryExcel(
-      rowsToExport,
+      orderItems,
       sheetData?.headers ?? [],
-      summaryToExport,
-      VIEW_TITLE[activeView],
+      computeWarehouseSummary(orderItems, null),
+      'Pedido Almacén',
+      orderQuantities,
     );
-    showToast('Archivo Excel descargado.');
+    showToast('Excel del pedido descargado.');
   };
 
   const handleExportPdf = () => {
-    const rowsToExport =
-      activeView === 'existencias' ? filteredItems : enrichedItems;
-    const summaryToExport =
-      activeView === 'existencias' ? filteredSummary : fullSummary;
-    if (rowsToExport.length === 0) {
-      showToast('No hay registros para exportar.');
+    if (orderItems.length === 0) {
+      showToast('Selecciona al menos un producto para descargar tu pedido.');
       return;
     }
-    exportInventoryPdf(rowsToExport, summaryToExport, {
-      title: VIEW_TITLE[activeView],
-      subtitle: `Hoja: ${DEFAULT_SHEET_TAB}`,
-      filenameSlug: activeView,
+    exportInventoryPdf(orderItems, computeWarehouseSummary(orderItems, null), {
+      title: 'Pedido de Almacén',
+      subtitle: `${orderItems.length} ${
+        orderItems.length === 1 ? 'producto seleccionado' : 'productos seleccionados'
+      } · ${totalOrderUnits} ${totalOrderUnits === 1 ? 'unidad' : 'unidades'}`,
+      filenameSlug: 'pedido_almacen',
+      orderQuantities,
     });
-    showToast('Reporte PDF descargado.');
+    showToast('PDF del pedido descargado.');
   };
 
   const handleExportAlertsExcel = (alertItems: EnrichedInventoryItem[]) => {
@@ -632,22 +711,40 @@ export default function App() {
 
             <button
               type="button"
-              disabled={isLoadingSheet || enrichedItems.length === 0}
+              disabled={isLoadingSheet || orderItems.length === 0}
               onClick={handleExportExcel}
-              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#0D0D14] border border-[#232333] text-xs font-medium text-[#E4E4F0] hover:border-[#8B5CF6] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title={
+                orderItems.length > 0
+                  ? 'Descargar Excel con los productos del pedido'
+                  : 'Selecciona al menos un producto para descargar tu pedido'
+              }
+              className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#0D0D14] border text-xs font-medium text-[#E4E4F0] hover:border-[#8B5CF6] disabled:opacity-35 disabled:hover:border-[#232333] disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                orderItems.length > 0 ? 'border-[#8B5CF6]/70' : 'border-[#232333]'
+              }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Excel</span>
+              <span>
+                {orderItems.length > 0
+                  ? `Excel (${orderItems.length})`
+                  : 'Excel'}
+              </span>
             </button>
 
             <button
               type="button"
-              disabled={isLoadingSheet || enrichedItems.length === 0}
+              disabled={isLoadingSheet || orderItems.length === 0}
               onClick={handleExportPdf}
-              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              title={
+                orderItems.length > 0
+                  ? 'Descargar PDF con los productos del pedido'
+                  : 'Selecciona al menos un producto para descargar tu pedido'
+              }
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] disabled:opacity-35 disabled:hover:bg-[#7C3AED] disabled:cursor-not-allowed text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
-              <span>PDF</span>
+              <span>
+                {orderItems.length > 0 ? `PDF (${orderItems.length})` : 'PDF'}
+              </span>
             </button>
           </div>
         </header>
@@ -691,8 +788,6 @@ export default function App() {
             <InventoryView
               items={filteredItems}
               allItemsCount={enrichedItems.length}
-              qrCatalogCount={qrCatalogCount}
-              summary={filteredSummary}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               statusFilter={statusFilter}
@@ -715,6 +810,13 @@ export default function App() {
               onRequestConnectDrive={() => void handleConnectDrive()}
               onDriveUnauthorized={handleDriveUnauthorized}
               onOpenLightbox={handleOpenLightbox}
+              orderQuantities={orderQuantities}
+              orderItemsCount={orderItems.length}
+              totalOrderUnits={totalOrderUnits}
+              onToggleOrderItem={handleToggleOrderItem}
+              onSetOrderQty={handleSetOrderQty}
+              onToggleSelectPage={handleToggleSelectPage}
+              onClearOrder={handleClearOrder}
               isLoading={isLoadingSheet && !sheetData}
             />
           ) : activeView === 'ocupacion' ? (
@@ -722,6 +824,7 @@ export default function App() {
               items={enrichedItems}
               categories={categoryBreakdowns}
               summary={fullSummary}
+              qrCatalogCount={qrCatalogCount}
               thresholds={thresholds}
               onUpdateGlobal={(globalMin, globalMax, warehouseCapacity) => {
                 updateThresholds((prev) => ({
@@ -835,6 +938,9 @@ export default function App() {
           });
           showToast(`Excepción eliminada en ${sku}.`);
         }}
+        orderQty={selectedItem ? orderQuantities[selectedItem.id] : undefined}
+        onToggleOrderItem={handleToggleOrderItem}
+        onSetOrderQty={handleSetOrderQty}
       />
 
       <ImageLightbox

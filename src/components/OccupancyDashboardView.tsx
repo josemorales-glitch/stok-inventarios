@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -21,15 +21,16 @@ import type {
   ThresholdConfig,
   WarehouseSummary,
 } from '../types/inventory';
-import { formatNumber, formatPercent } from '../lib/thresholds';
+import { formatCurrency, formatNumber, formatPercent } from '../lib/thresholds';
 import { StatusText } from './StatusText';
 
 interface OccupancyDashboardViewProps {
   items: EnrichedInventoryItem[];
   categories: CategoryBreakdown[];
   summary: WarehouseSummary;
+  qrCatalogCount: number | null;
   thresholds: ThresholdConfig;
-  onUpdateGlobal: (
+  onUpdateGlobal?: (
     globalMin: number,
     globalMax: number,
     warehouseCapacity: number | null,
@@ -38,7 +39,7 @@ interface OccupancyDashboardViewProps {
   onClearCategoryRule: (category: string) => void;
   onSetSkuRule: (sku: string, min: number, max: number) => void;
   onClearSkuRule: (sku: string) => void;
-  onResetAllThresholds: () => void;
+  onResetAllThresholds?: () => void;
 }
 
 const STATUS_CHART_COLORS = {
@@ -52,26 +53,13 @@ export function OccupancyDashboardView({
   items,
   categories,
   summary,
+  qrCatalogCount,
   thresholds,
-  onUpdateGlobal,
   onSetCategoryRule,
   onClearCategoryRule,
   onSetSkuRule,
   onClearSkuRule,
-  onResetAllThresholds,
 }: OccupancyDashboardViewProps) {
-  const [globalMinInput, setGlobalMinInput] = useState(
-    String(thresholds.globalMin),
-  );
-  const [globalMaxInput, setGlobalMaxInput] = useState(
-    String(thresholds.globalMax),
-  );
-  const [capacityInput, setCapacityInput] = useState(
-    thresholds.warehouseCapacity ? String(thresholds.warehouseCapacity) : '',
-  );
-  const [globalFeedback, setGlobalFeedback] = useState<string | null>(null);
-  const [globalError, setGlobalError] = useState<string | null>(null);
-
   const [editorTab, setEditorTab] = useState<'categoria' | 'sku'>('categoria');
   const [skuSearch, setSkuSearch] = useState('');
   const [draftCatRules, setDraftCatRules] = useState<
@@ -80,39 +68,6 @@ export function OccupancyDashboardView({
   const [draftSkuRules, setDraftSkuRules] = useState<
     Record<string, { min: string; max: string }>
   >({});
-
-  useEffect(() => {
-    setGlobalMinInput(String(thresholds.globalMin));
-    setGlobalMaxInput(String(thresholds.globalMax));
-    setCapacityInput(
-      thresholds.warehouseCapacity ? String(thresholds.warehouseCapacity) : '',
-    );
-  }, [thresholds.globalMin, thresholds.globalMax, thresholds.warehouseCapacity]);
-
-  const handleSaveGlobal = () => {
-    const minVal = Number(globalMinInput);
-    const maxVal = Number(globalMaxInput);
-    const capTrim = capacityInput.trim();
-    const capVal = capTrim === '' ? null : Number(capTrim);
-
-    if (!Number.isFinite(minVal) || minVal < 0) {
-      setGlobalError('El mínimo global debe ser 0 o mayor.');
-      return;
-    }
-    if (!Number.isFinite(maxVal) || maxVal <= 0 || maxVal < minVal) {
-      setGlobalError('El máximo global debe ser mayor que 0 y >= mínimo.');
-      return;
-    }
-    if (capVal !== null && (!Number.isFinite(capVal) || capVal <= 0)) {
-      setGlobalError('La capacidad física total debe ser un número positivo.');
-      return;
-    }
-
-    setGlobalError(null);
-    onUpdateGlobal(minVal, maxVal, capVal);
-    setGlobalFeedback('Parámetros actualizados');
-    window.setTimeout(() => setGlobalFeedback(null), 2200);
-  };
 
   const gaugePct = Math.min(Math.max(summary.occupancyPct, 0), 100);
   const gaugeColor =
@@ -184,16 +139,91 @@ export function OccupancyDashboardView({
     return base.slice(0, 60);
   }, [items, skuSearch]);
 
-  const ruleCount =
-    Object.keys(thresholds.categoryRules).length +
-    Object.keys(thresholds.skuRules).length;
+  const alertsTotal = summary.counts.agotado + summary.counts.bajo;
 
   return (
     <div className="space-y-6">
-      {/* Top hero: Occupancy radial gauge + Global min/max controls */}
+      {/* Flat KPI strip (without duplicate Ocupación card) */}
+      <section
+        aria-label="Indicadores de almacén"
+        className="grid grid-cols-2 lg:grid-cols-4 border border-[#1E1E2C] bg-[#0D0D14] rounded-xl overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-[#1E1E2C]"
+      >
+        <div className="p-5">
+          <p className="text-xs text-[#8D8FA8]">Productos (SKUs)</p>
+          {qrCatalogCount !== null && qrCatalogCount > 0 ? (
+            <>
+              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
+                {formatPercent((summary.totalSkus / qrCatalogCount) * 100)}
+              </p>
+              <p className="mt-1 font-mono-num text-xs text-[#8D8FA8] truncate">
+                {formatNumber(summary.totalSkus)} de {formatNumber(qrCatalogCount)}{' '}
+                <span className="font-sans text-[#6F718A]">del catálogo</span>
+              </p>
+              <div className="mt-2 h-1 w-full rounded-full bg-[#1C1C2B] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#8B5CF6] transition-all duration-200"
+                  style={{
+                    width: `${Math.min(
+                      (summary.totalSkus / qrCatalogCount) * 100,
+                      100,
+                    )}%`,
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
+                {formatNumber(summary.totalSkus)}
+              </p>
+              <p className="mt-1 text-xs text-[#6F718A] truncate">
+                de {formatNumber(items.length)} en hoja
+              </p>
+            </>
+          )}
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-[#8D8FA8]">Unidades totales</p>
+          <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
+            {formatNumber(summary.totalUnits)}
+          </p>
+          <p className="mt-1 text-xs text-[#6F718A]">disponibles en almacén</p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-[#8D8FA8]">Alertas de stock</p>
+          <p
+            className={`mt-2 font-mono-num text-2xl font-semibold ${
+              alertsTotal > 0 ? 'text-amber-400' : 'text-emerald-400'
+            }`}
+          >
+            {formatNumber(alertsTotal)}
+          </p>
+          <p className="mt-1 text-xs text-[#6F718A]">
+            {summary.counts.agotado} agotados · {summary.counts.bajo} bajos
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-[#8D8FA8]">
+            {summary.totalInventoryValue !== null
+              ? 'Valor estimado'
+              : 'Reabasto a máx.'}
+          </p>
+          <p className="mt-2 font-mono-num text-2xl font-semibold text-white truncate">
+            {summary.totalInventoryValue !== null
+              ? formatCurrency(summary.totalInventoryValue)
+              : formatNumber(summary.reorderUnitsTotal)}
+          </p>
+          <p className="mt-1 text-xs text-[#6F718A]">
+            {summary.totalInventoryValue !== null
+              ? 'valuación actual'
+              : 'unidades sugeridas'}
+          </p>
+        </div>
+      </section>
+
+      {/* Top hero: Larger Occupancy radial gauge + SKU status donut */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Radial gauge panel */}
-        <div className="lg:col-span-5 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6 flex flex-col justify-between">
+        <div className="lg:col-span-6 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6 flex flex-col justify-between">
           <div>
             <p className="text-xs text-[#A78BFA]">Capacidad global del almacén</p>
             <h2 className="font-display text-xl font-semibold text-white mt-1">
@@ -201,14 +231,14 @@ export function OccupancyDashboardView({
             </h2>
           </div>
 
-          <div className="relative h-56 w-full my-2">
+          <div className="relative h-72 w-full my-2">
             <ResponsiveContainer width="100%" height="100%">
               <RadialBarChart
                 cx="50%"
-                cy="56%"
-                innerRadius="72%"
-                outerRadius="96%"
-                barSize={14}
+                cy="55%"
+                innerRadius="74%"
+                outerRadius="98%"
+                barSize={18}
                 data={radialData}
                 startAngle={210}
                 endAngle={-30}
@@ -222,19 +252,19 @@ export function OccupancyDashboardView({
                 <RadialBar
                   background={{ fill: '#1A1A28' }}
                   dataKey="value"
-                  cornerRadius={8}
+                  cornerRadius={10}
                 />
               </RadialBarChart>
             </ResponsiveContainer>
             <div className="absolute inset-0 flex flex-col items-center justify-center pt-4 pointer-events-none">
-              <span className="font-mono-num text-4xl font-semibold text-white">
+              <span className="font-mono-num text-5xl font-semibold text-white">
                 {formatPercent(summary.occupancyPct)}
               </span>
-              <span className="text-xs text-[#A6A7BD] mt-1">{gaugeLabel}</span>
+              <span className="text-sm text-[#A6A7BD] mt-1.5">{gaugeLabel}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 pt-4 border-t border-[#1C1C29] text-sm">
+          <div className="grid grid-cols-3 gap-4 pt-4 border-t border-[#1C1C29] text-sm">
             <div>
               <p className="text-xs text-[#7D7F98]">Unidades actuales</p>
               <p className="font-mono-num text-base font-semibold text-white mt-0.5">
@@ -251,226 +281,18 @@ export function OccupancyDashboardView({
                 {formatNumber(summary.effectiveWarehouseCapacity)}
               </p>
             </div>
-          </div>
-        </div>
-
-        {/* Global min/max & warehouse capacity controls */}
-        <div className="lg:col-span-7 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6 flex flex-col justify-between">
-          <div>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-xl font-semibold text-white">
-                  Configuración de máximos y mínimos
-                </h2>
-                <p className="text-sm text-[#9899B0] mt-1">
-                  Define los umbrales base para calcular alertas y porcentaje de
-                  almacén. Puedes crear excepciones por categoría o por SKU abajo.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onResetAllThresholds}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#9899B0] hover:text-white border border-[#232333] rounded-lg hover:bg-[#171722] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restablecer todo</span>
-              </button>
-            </div>
-
-            <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="global-min-input"
-                  className="block text-xs font-medium text-[#C2C3D6] mb-1.5"
-                >
-                  Mínimo global por SKU
-                </label>
-                <input
-                  id="global-min-input"
-                  type="number"
-                  min={0}
-                  value={globalMinInput}
-                  onChange={(e) => setGlobalMinInput(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-lg bg-[#07070B] border border-[#262638] font-mono-num text-sm text-white focus:outline-none focus:border-[#8B5CF6]"
-                />
-                <p className="text-[11px] text-[#6F718A] mt-1">
-                  Dispara alerta de stock bajo
-                </p>
-              </div>
-              <div>
-                <label
-                  htmlFor="global-max-input"
-                  className="block text-xs font-medium text-[#C2C3D6] mb-1.5"
-                >
-                  Máximo global por SKU
-                </label>
-                <input
-                  id="global-max-input"
-                  type="number"
-                  min={1}
-                  value={globalMaxInput}
-                  onChange={(e) => setGlobalMaxInput(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-lg bg-[#07070B] border border-[#262638] font-mono-num text-sm text-white focus:outline-none focus:border-[#8B5CF6]"
-                />
-                <p className="text-[11px] text-[#6F718A] mt-1">
-                  Referencia de 100% por producto
-                </p>
-              </div>
-              <div>
-                <label
-                  htmlFor="warehouse-capacity-input"
-                  className="block text-xs font-medium text-[#C2C3D6] mb-1.5"
-                >
-                  Capacidad total almacén
-                </label>
-                <input
-                  id="warehouse-capacity-input"
-                  type="number"
-                  min={1}
-                  placeholder={formatNumber(summary.totalCapacityFromMax)}
-                  value={capacityInput}
-                  onChange={(e) => setCapacityInput(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-lg bg-[#07070B] border border-[#262638] font-mono-num text-sm text-white placeholder:text-[#55566E] focus:outline-none focus:border-[#8B5CF6]"
-                />
-                <p className="text-[11px] text-[#6F718A] mt-1">
-                  Opcional · vacío usa suma de máx.
-                </p>
-              </div>
-            </div>
-
-            {globalError && (
-              <p className="mt-3 text-xs text-red-400">{globalError}</p>
-            )}
-          </div>
-
-          <div className="mt-6 pt-5 border-t border-[#1C1C29] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 text-xs text-[#9899B0]">
-              <span>
-                Llenado promedio SKU:{' '}
-                <strong className="font-mono-num text-white">
-                  {formatPercent(summary.avgSkuFillPct)}
-                </strong>
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                Reglas personalizadas:{' '}
-                <strong className="font-mono-num text-[#C4B5FD]">
-                  {ruleCount}
-                </strong>
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {globalFeedback && (
-                <span className="text-xs text-emerald-400">
-                  {globalFeedback}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={handleSaveGlobal}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>Aplicar parámetros</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Analytical charts row */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6">
-          <div className="flex items-baseline justify-between gap-4 mb-5">
             <div>
-              <h3 className="font-display text-base font-semibold text-white">
-                Porcentaje de ocupación por categoría
-              </h3>
-              <p className="text-xs text-[#8D8FA8] mt-0.5">
-                Comparación de existencias actuales contra el máximo asignado
+              <p className="text-xs text-[#7D7F98]">Prom. por SKU</p>
+              <p className="font-mono-num text-base font-semibold text-white mt-0.5">
+                {formatPercent(summary.avgSkuFillPct)}
               </p>
             </div>
-            <span className="text-xs text-[#8D8FA8] whitespace-nowrap">
-              Top {categoryChartData.length}
-            </span>
           </div>
-
-          {categoryChartData.length === 0 ? (
-            <div className="h-64 flex items-center justify-center text-sm text-[#7D7F98]">
-              Sin categorías disponibles para graficar.
-            </div>
-          ) : (
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={categoryChartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
-                >
-                  <CartesianGrid
-                    stroke="#1D1D2B"
-                    strokeDasharray="3 3"
-                    horizontal={false}
-                  />
-                  <XAxis
-                    type="number"
-                    domain={[0, (dataMax: number) => Math.max(100, Math.ceil(dataMax / 10) * 10)]}
-                    tick={{ fill: '#8D8FA8', fontSize: 11 }}
-                    axisLine={{ stroke: '#232333' }}
-                    tickLine={false}
-                    unit="%"
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    width={126}
-                    tick={{ fill: '#D7D8E6', fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(139, 92, 246, 0.08)' }}
-                    contentStyle={{
-                      backgroundColor: '#11111A',
-                      border: '1px solid #2A2A3E',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      color: '#F1F1F7',
-                    }}
-                    formatter={(value: unknown, _name: unknown, props: { payload?: { units?: number; max?: number } }) => [
-                      `${value}% (${formatNumber(props?.payload?.units ?? 0)} / ${formatNumber(props?.payload?.max ?? 0)} uds)`,
-                      'Ocupación',
-                    ]}
-                    labelFormatter={(_label, payload) =>
-                      payload?.[0]?.payload?.fullName ?? ''
-                    }
-                  />
-                  <Bar dataKey="occupancy" radius={[0, 4, 4, 0]} maxBarSize={18}>
-                    {categoryChartData.map((entry, idx) => (
-                      <Cell
-                        key={`cat-${idx}`}
-                        fill={
-                          entry.occupancy > 100
-                            ? '#A78BFA'
-                            : entry.occupancy < 25
-                            ? '#EF4444'
-                            : entry.occupancy < 50
-                            ? '#F59E0B'
-                            : '#7C3AED'
-                        }
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
         </div>
 
-        <div className="lg:col-span-5 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6 flex flex-col">
+        <div className="lg:col-span-6 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6 flex flex-col">
           <div className="mb-4">
-            <h3 className="font-display text-base font-semibold text-white">
+            <h3 className="font-display text-lg font-semibold text-white">
               Estado de SKUs en almacén
             </h3>
             <p className="text-xs text-[#8D8FA8] mt-0.5">
@@ -478,15 +300,15 @@ export function OccupancyDashboardView({
             </p>
           </div>
 
-          <div className="h-52 w-full">
+          <div className="h-60 w-full my-auto">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={statusPieData.filter((d) => d.value > 0)}
                   dataKey="value"
                   nameKey="name"
-                  innerRadius={56}
-                  outerRadius={82}
+                  innerRadius={68}
+                  outerRadius={96}
                   paddingAngle={2}
                   stroke="#0D0D14"
                   strokeWidth={2}
@@ -514,7 +336,7 @@ export function OccupancyDashboardView({
             </ResponsiveContainer>
           </div>
 
-          <div className="mt-auto pt-4 border-t border-[#1C1C29] space-y-2.5">
+          <div className="mt-auto pt-4 border-t border-[#1C1C29] grid grid-cols-2 gap-x-6 gap-y-2.5">
             {statusPieData.map((row) => {
               const pct =
                 summary.totalSkus > 0
@@ -544,6 +366,94 @@ export function OccupancyDashboardView({
             })}
           </div>
         </div>
+      </section>
+
+      {/* Full-width category occupancy chart */}
+      <section className="rounded-xl border border-[#1E1E2C] bg-[#0D0D14] p-6">
+        <div className="flex items-baseline justify-between gap-4 mb-5">
+          <div>
+            <h3 className="font-display text-base font-semibold text-white">
+              Porcentaje de ocupación por categoría
+            </h3>
+            <p className="text-xs text-[#8D8FA8] mt-0.5">
+              Comparación de existencias actuales contra el máximo asignado
+            </p>
+          </div>
+          <span className="text-xs text-[#8D8FA8] whitespace-nowrap">
+            Top {categoryChartData.length}
+          </span>
+        </div>
+
+        {categoryChartData.length === 0 ? (
+          <div className="h-64 flex items-center justify-center text-sm text-[#7D7F98]">
+            Sin categorías disponibles para graficar.
+          </div>
+        ) : (
+          <div className="h-80 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={categoryChartData}
+                layout="vertical"
+                margin={{ top: 4, right: 24, left: 10, bottom: 4 }}
+              >
+                <CartesianGrid
+                  stroke="#1D1D2B"
+                  strokeDasharray="3 3"
+                  horizontal={false}
+                />
+                <XAxis
+                  type="number"
+                  domain={[0, (dataMax: number) => Math.max(100, Math.ceil(dataMax / 10) * 10)]}
+                  tick={{ fill: '#8D8FA8', fontSize: 11 }}
+                  axisLine={{ stroke: '#232333' }}
+                  tickLine={false}
+                  unit="%"
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  width={150}
+                  tick={{ fill: '#D7D8E6', fontSize: 11 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Tooltip
+                  cursor={{ fill: 'rgba(139, 92, 246, 0.08)' }}
+                  contentStyle={{
+                    backgroundColor: '#11111A',
+                    border: '1px solid #2A2A3E',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    color: '#F1F1F7',
+                  }}
+                  formatter={(value: unknown, _name: unknown, props: { payload?: { units?: number; max?: number } }) => [
+                    `${value}% (${formatNumber(props?.payload?.units ?? 0)} / ${formatNumber(props?.payload?.max ?? 0)} uds)`,
+                    'Ocupación',
+                  ]}
+                  labelFormatter={(_label, payload) =>
+                    payload?.[0]?.payload?.fullName ?? ''
+                  }
+                />
+                <Bar dataKey="occupancy" radius={[0, 4, 4, 0]} maxBarSize={20}>
+                  {categoryChartData.map((entry, idx) => (
+                    <Cell
+                      key={`cat-${idx}`}
+                      fill={
+                        entry.occupancy > 100
+                          ? '#A78BFA'
+                          : entry.occupancy < 25
+                          ? '#EF4444'
+                          : entry.occupancy < 50
+                          ? '#F59E0B'
+                          : '#7C3AED'
+                      }
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </section>
 
       {/* Granular threshold editor */}

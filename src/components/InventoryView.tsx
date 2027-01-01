@@ -1,21 +1,22 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
+  Minus,
+  Plus,
   Search,
+  ShoppingCart,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type {
   EnrichedInventoryItem,
   StockStatus,
-  WarehouseSummary,
 } from '../types/inventory';
-import { formatCurrency, formatNumber, formatPercent } from '../lib/thresholds';
+import { formatNumber, formatPercent } from '../lib/thresholds';
 import { StatusText } from './StatusText';
 import { DriveImage } from './DriveImage';
 
@@ -32,8 +33,6 @@ type SortField =
 interface InventoryViewProps {
   items: EnrichedInventoryItem[];
   allItemsCount: number;
-  qrCatalogCount: number | null;
-  summary: WarehouseSummary;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   statusFilter: StockStatus | 'all' | 'alerts';
@@ -51,6 +50,13 @@ interface InventoryViewProps {
   onRequestConnectDrive: () => void;
   onDriveUnauthorized: () => void;
   onOpenLightbox: (url: string, fileName: string, item: EnrichedInventoryItem) => void;
+  orderQuantities: Record<string, number>;
+  orderItemsCount: number;
+  totalOrderUnits: number;
+  onToggleOrderItem: (item: EnrichedInventoryItem) => void;
+  onSetOrderQty: (itemId: string, qty: number) => void;
+  onToggleSelectPage: (pageItems: EnrichedInventoryItem[], select: boolean) => void;
+  onClearOrder: () => void;
   isLoading: boolean;
 }
 
@@ -64,8 +70,6 @@ const STATUS_RANK: Record<StockStatus, number> = {
 export function InventoryView({
   items,
   allItemsCount,
-  qrCatalogCount,
-  summary,
   searchQuery,
   onSearchChange,
   statusFilter,
@@ -83,6 +87,13 @@ export function InventoryView({
   onRequestConnectDrive,
   onDriveUnauthorized,
   onOpenLightbox,
+  orderQuantities,
+  orderItemsCount,
+  totalOrderUnits,
+  onToggleOrderItem,
+  onSetOrderQty,
+  onToggleSelectPage,
+  onClearOrder,
   isLoading,
 }: InventoryViewProps) {
   const [sortField, setSortField] = useState<SortField>('stock');
@@ -142,7 +153,6 @@ export function InventoryView({
     [sortedItems, safePage, pageSize],
   );
 
-  const alertsTotal = summary.counts.agotado + summary.counts.bajo;
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     statusFilter !== 'all' ||
@@ -162,124 +172,6 @@ export function InventoryView({
 
   return (
     <div className="space-y-6">
-      {/* Flat KPI strip with hairline dividers */}
-      <section
-        aria-label="Resumen de existencias"
-        className="grid grid-cols-2 lg:grid-cols-5 border border-[#1E1E2C] bg-[#0D0D14] rounded-xl overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-[#1E1E2C]"
-      >
-        <div className="p-5">
-          <p className="text-xs text-[#8D8FA8]">Productos (SKUs)</p>
-          {!isLoading && qrCatalogCount !== null && qrCatalogCount > 0 ? (
-            <>
-              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
-                {formatPercent(
-                  (summary.totalSkus / qrCatalogCount) * 100,
-                )}
-              </p>
-              <p className="mt-1 font-mono-num text-xs text-[#8D8FA8] truncate">
-                {formatNumber(summary.totalSkus)} de {formatNumber(qrCatalogCount)}{' '}
-                <span className="font-sans text-[#6F718A]">del catálogo</span>
-              </p>
-              <div className="mt-2 h-1 w-full rounded-full bg-[#1C1C2B] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#8B5CF6] transition-all duration-200"
-                  style={{
-                    width: `${Math.min(
-                      (summary.totalSkus / qrCatalogCount) * 100,
-                      100,
-                    )}%`,
-                  }}
-                />
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
-                {isLoading ? '—' : formatNumber(summary.totalSkus)}
-              </p>
-              <p className="mt-1 text-xs text-[#6F718A] truncate">
-                de {formatNumber(allItemsCount)} en hoja
-              </p>
-            </>
-          )}
-        </div>
-        <div className="p-5">
-          <p className="text-xs text-[#8D8FA8]">Unidades totales</p>
-          <p className="mt-2 font-mono-num text-2xl font-semibold text-white">
-            {isLoading ? '—' : formatNumber(summary.totalUnits)}
-          </p>
-          <p className="mt-1 text-xs text-[#6F718A]">disponibles en almacén</p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs text-[#8D8FA8]">Ocupación</p>
-          <p className="mt-2 font-mono-num text-2xl font-semibold text-[#C4B5FD]">
-            {isLoading ? '—' : formatPercent(summary.occupancyPct)}
-          </p>
-          <p className="mt-1 text-xs text-[#6F718A] truncate">
-            cap. {formatNumber(summary.effectiveWarehouseCapacity)}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-xs text-[#8D8FA8]">Alertas de stock</p>
-          <p
-            className={`mt-2 font-mono-num text-2xl font-semibold ${
-              alertsTotal > 0 ? 'text-amber-400' : 'text-emerald-400'
-            }`}
-          >
-            {isLoading ? '—' : formatNumber(alertsTotal)}
-          </p>
-          <p className="mt-1 text-xs text-[#6F718A]">
-            {summary.counts.agotado} agotados · {summary.counts.bajo} bajos
-          </p>
-        </div>
-        <div className="p-5 col-span-2 lg:col-span-1">
-          <p className="text-xs text-[#8D8FA8]">
-            {summary.totalInventoryValue !== null
-              ? 'Valor estimado'
-              : 'Reabasto a máx.'}
-          </p>
-          <p className="mt-2 font-mono-num text-2xl font-semibold text-white truncate">
-            {isLoading
-              ? '—'
-              : summary.totalInventoryValue !== null
-              ? formatCurrency(summary.totalInventoryValue)
-              : formatNumber(summary.reorderUnitsTotal)}
-          </p>
-          <p className="mt-1 text-xs text-[#6F718A]">
-            {summary.totalInventoryValue !== null
-              ? 'valuación actual'
-              : 'unidades sugeridas'}
-          </p>
-        </div>
-      </section>
-
-      {/* Low stock inline notice (full hairline border, no thick left bar) */}
-      {!isLoading && alertsTotal > 0 && statusFilter === 'all' && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 rounded-xl border border-amber-500/25 bg-[#121014]">
-          <div className="flex items-center gap-3 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <p className="text-sm text-[#E9E9F2] truncate">
-              Hay{' '}
-              <span className="font-mono-num font-semibold text-amber-300">
-                {formatNumber(alertsTotal)}
-              </span>{' '}
-              productos que requieren atención ({summary.counts.agotado} agotados
-              y {summary.counts.bajo} en stock bajo).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onStatusFilterChange('alerts');
-              setPage(1);
-            }}
-            className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-4 whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
-          >
-            Filtrar alertas
-          </button>
-        </div>
-      )}
-
       {/* Search & filter toolbar */}
       <div className="space-y-3">
         <div className="flex flex-col xl:flex-row xl:items-center gap-3">
@@ -418,6 +310,36 @@ export function InventoryView({
         </div>
       </div>
 
+      {/* Active warehouse order banner */}
+      {orderItemsCount > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border border-[#8B5CF6]/45 bg-[#151126]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShoppingCart className="w-4 h-4 text-[#A78BFA] shrink-0" />
+            <p className="text-xs sm:text-sm text-[#EDE9FE]">
+              Pedido activo:{' '}
+              <span className="font-mono-num font-semibold text-white">
+                {formatNumber(orderItemsCount)}
+              </span>{' '}
+              {orderItemsCount === 1 ? 'producto' : 'productos'} ·{' '}
+              <span className="font-mono-num font-semibold text-[#C4B5FD]">
+                {formatNumber(totalOrderUnits)}
+              </span>{' '}
+              {totalOrderUnits === 1 ? 'unidad' : 'unidades'}{' '}
+              <span className="text-[#A6A7BD] hidden md:inline">
+                — Excel y PDF descargarán solo este pedido.
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClearOrder}
+            className="text-xs font-medium text-[#C4B5FD] hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0 self-start sm:self-center cursor-pointer"
+          >
+            Limpiar pedido
+          </button>
+        </div>
+      )}
+
       {/* Data table */}
       <div className="rounded-xl border border-[#1E1E2C] bg-[#0D0D14] overflow-hidden">
         <div className="overflow-x-auto">
@@ -459,7 +381,25 @@ export function InventoryView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#1E1E2C] bg-[#0A0A10]">
-                  <th className="px-4 py-3 text-xs font-semibold text-[#A6A7BD] whitespace-nowrap w-14">
+                  <th className="pl-4 pr-2 py-3 w-10">
+                    {orderItemsCount > 0 && (
+                      <input
+                        type="checkbox"
+                        aria-label="Seleccionar todos los productos de esta página"
+                        checked={
+                          paginatedItems.length > 0 &&
+                          paginatedItems.every(
+                            (it) => orderQuantities[it.id] !== undefined,
+                          )
+                        }
+                        onChange={(e) =>
+                          onToggleSelectPage(paginatedItems, e.target.checked)
+                        }
+                        className="w-4 h-4 rounded border-[#3A3A54] accent-[#7C3AED] cursor-pointer"
+                      />
+                    )}
+                  </th>
+                  <th className="px-3 py-3 text-xs font-semibold text-[#A6A7BD] whitespace-nowrap w-14">
                     Foto
                   </th>
                   <th className="px-4 py-3">
@@ -501,6 +441,9 @@ export function InventoryView({
                       <span>Existencia</span>
                       {renderSortIcon('stock')}
                     </button>
+                  </th>
+                  <th className="px-3 py-3 text-right text-xs font-semibold text-[#C4B5FD] whitespace-nowrap">
+                    Pedido
                   </th>
                   <th className="px-4 py-3 text-right hidden lg:table-cell">
                     <button
@@ -554,13 +497,33 @@ export function InventoryView({
                       : item.status === 'exceso'
                       ? 'bg-[#8B5CF6]'
                       : 'bg-emerald-500';
+                  const isSelected = orderQuantities[item.id] !== undefined;
+                  const qtyValue = orderQuantities[item.id] ?? 1;
                   return (
                     <tr
                       key={item.id}
                       onClick={() => onSelectItem(item)}
-                      className="hover:bg-[#141421] transition-colors cursor-pointer"
+                      className={`transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#17122B] hover:bg-[#1D1636]'
+                          : 'hover:bg-[#141421]'
+                      }`}
                     >
-                      <td className="px-4 py-2">
+                      <td
+                        className="pl-4 pr-2 py-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isSelected && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Quitar ${item.name} del pedido`}
+                            checked
+                            onChange={() => onToggleOrderItem(item)}
+                            className="w-4 h-4 rounded border-[#3A3A54] accent-[#7C3AED] cursor-pointer"
+                          />
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
                         <DriveImage
                           imageRef={item.imageRef}
                           alt={item.name}
@@ -587,6 +550,60 @@ export function InventoryView({
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono-num text-sm font-semibold text-white whitespace-nowrap">
                         {formatNumber(item.stock)}
+                      </td>
+                      <td
+                        className="px-3 py-2 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isSelected ? (
+                          <div className="inline-flex items-center rounded-md border border-[#8B5CF6]/70 bg-[#090910] overflow-hidden">
+                            <button
+                              type="button"
+                              aria-label={`Disminuir cantidad de ${item.name}`}
+                              onClick={() => {
+                                if (qtyValue <= 1) {
+                                  onToggleOrderItem(item);
+                                } else {
+                                  onSetOrderQty(item.id, qtyValue - 1);
+                                }
+                              }}
+                              className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              value={qtyValue}
+                              aria-label={`Cantidad pedida de ${item.name}`}
+                              onChange={(e) => {
+                                const n = Math.floor(Number(e.target.value));
+                                onSetOrderQty(
+                                  item.id,
+                                  Number.isFinite(n) && n >= 1 ? n : 1,
+                                );
+                              }}
+                              className="w-11 h-8 px-1 bg-transparent text-center font-mono-num text-xs font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Aumentar cantidad de ${item.name}`}
+                              onClick={() => onSetOrderQty(item.id, qtyValue + 1)}
+                              className="h-8 w-7 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onToggleOrderItem(item)}
+                            className="h-8 px-2.5 inline-flex items-center gap-1 rounded-md border border-[#2A2B40] bg-[#12121D] text-[11px] font-medium text-[#D7D8E6] hover:text-white hover:border-[#8B5CF6] hover:bg-[#1A1530] transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3 text-[#A78BFA]" />
+                            <span>Agregar</span>
+                          </button>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-right font-mono-num text-xs text-[#8D8FA8] hidden lg:table-cell whitespace-nowrap">
                         {formatNumber(item.effectiveMin)}

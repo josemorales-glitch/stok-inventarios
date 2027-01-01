@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { FileDown, FileSpreadsheet } from 'lucide-react';
+import { AlertTriangle, FileDown, FileSpreadsheet } from 'lucide-react';
 import type {
   CategoryBreakdown,
   EnrichedInventoryItem,
@@ -75,8 +75,33 @@ export function AlertsAnalyticsView({
     [categories],
   );
 
+  const alertsTotal = summary.counts.agotado + summary.counts.bajo;
+
   return (
     <div className="space-y-6">
+      {/* Low stock inline notice moved from Existencias */}
+      {alertsTotal > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 rounded-xl border border-amber-500/25 bg-[#121014]">
+          <div className="flex items-center gap-3 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <p className="text-sm text-[#E9E9F2] truncate">
+              Hay{' '}
+              <span className="font-mono-num font-semibold text-amber-300">
+                {formatNumber(alertsTotal)}
+              </span>{' '}
+              productos que requieren atención ({summary.counts.agotado} agotados
+              y {summary.counts.bajo} en stock bajo).
+            </p>
+          </div>
+          <a
+            href="#lista-alertas-stock"
+            className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-4 whitespace-nowrap shrink-0 self-start sm:self-center"
+          >
+            Ver alertas
+          </a>
+        </div>
+      )}
+
       {/* KPI strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 border border-[#1E1E2C] bg-[#0D0D14] rounded-xl overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-[#1E1E2C]">
         <div className="p-5">
@@ -275,7 +300,10 @@ export function AlertsAnalyticsView({
       </section>
 
       {/* Reorder / Low-stock alerts table */}
-      <section className="rounded-xl border border-[#1E1E2C] bg-[#0D0D14] overflow-hidden">
+      <section
+        id="lista-alertas-stock"
+        className="scroll-mt-20 rounded-xl border border-[#1E1E2C] bg-[#0D0D14] overflow-hidden"
+      >
         <div className="px-6 py-5 border-b border-[#1E1E2C] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-base font-semibold text-white">

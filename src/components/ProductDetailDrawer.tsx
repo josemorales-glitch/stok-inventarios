@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RotateCcw, Save, X } from 'lucide-react';
+import { Minus, Plus, RotateCcw, Save, ShoppingCart, Trash2, X } from 'lucide-react';
 import type { EnrichedInventoryItem } from '../types/inventory';
 import { formatCurrency, formatNumber, formatPercent } from '../lib/thresholds';
 import { StatusText } from './StatusText';
@@ -15,6 +15,9 @@ interface ProductDetailDrawerProps {
   onClose: () => void;
   onSaveSkuRule: (skuKey: string, min: number, max: number) => void;
   onClearSkuRule: (skuKey: string) => void;
+  orderQty?: number;
+  onToggleOrderItem: (item: EnrichedInventoryItem) => void;
+  onSetOrderQty: (itemId: string, qty: number) => void;
 }
 
 const RULE_SOURCE_LABEL: Record<EnrichedInventoryItem['ruleSource'], string> = {
@@ -35,6 +38,9 @@ export function ProductDetailDrawer({
   onClose,
   onSaveSkuRule,
   onClearSkuRule,
+  orderQty,
+  onToggleOrderItem,
+  onSetOrderQty,
 }: ProductDetailDrawerProps) {
   const [minInput, setMinInput] = useState('');
   const [maxInput, setMaxInput] = useState('');
@@ -178,6 +184,77 @@ export function ProductDetailDrawer({
                 </p>
               </div>
             </div>
+          </div>
+
+          {/* Warehouse order control */}
+          <div className="pb-6 border-b border-[#1C1C29] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">
+                Pedido para almacén
+              </h3>
+              {orderQty !== undefined && (
+                <span className="font-mono-num text-xs text-[#C4B5FD]">
+                  Incluido ({formatNumber(orderQty)} pzas)
+                </span>
+              )}
+            </div>
+
+            {orderQty !== undefined ? (
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="inline-flex items-center rounded-lg border border-[#8B5CF6]/70 bg-[#07070B] overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="Disminuir cantidad"
+                    onClick={() => {
+                      if (orderQty <= 1) {
+                        onToggleOrderItem(item);
+                      } else {
+                        onSetOrderQty(item.id, orderQty - 1);
+                      }
+                    }}
+                    className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    value={orderQty}
+                    aria-label="Cantidad para pedido"
+                    onChange={(e) => {
+                      const n = Math.floor(Number(e.target.value));
+                      onSetOrderQty(item.id, Number.isFinite(n) && n >= 1 ? n : 1);
+                    }}
+                    className="w-16 h-10 px-2 bg-transparent text-center font-mono-num text-sm font-semibold text-white focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Aumentar cantidad"
+                    onClick={() => onSetOrderQty(item.id, orderQty + 1)}
+                    className="h-10 w-10 inline-flex items-center justify-center text-[#C4B5FD] hover:bg-[#1E1936] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleOrderItem(item)}
+                  className="h-10 inline-flex items-center gap-2 px-3.5 text-xs font-medium text-[#D7D8E6] hover:text-white border border-[#2C2C40] rounded-lg hover:bg-[#191926] transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Quitar del pedido</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onToggleOrderItem(item)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-lg transition-colors cursor-pointer"
+              >
+                <ShoppingCart className="w-3.5 h-3.5" />
+                <span>Agregar al pedido</span>
+              </button>
+            )}
           </div>
 
           {/* Inline min/max override */}

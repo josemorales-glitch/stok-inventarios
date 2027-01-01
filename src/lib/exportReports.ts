@@ -21,13 +21,22 @@ export const exportInventoryExcel = (
   sheetHeaders: string[],
   summary: WarehouseSummary,
   reportLabel = 'Existencias',
+  orderQuantities?: Record<string, number>,
 ): void => {
   const wb = XLSX.utils.book_new();
+  const hasOrder = Boolean(orderQuantities && Object.keys(orderQuantities).length > 0);
 
   // Sheet 1: Full inventory rows + computed analytics columns
   const rowsData = items.map((item) => {
     const base: Record<string, string | number> = {};
-    if (sheetHeaders.length > 0) {
+    if (hasOrder) {
+      base['SKU'] = item.sku;
+      base['Producto'] = item.name;
+      base['Categoría'] = item.category;
+      base['Ubicación'] = item.location;
+      base['Existencia Actual'] = item.stock;
+      base['Cant. Pedida'] = orderQuantities?.[item.id] ?? 0;
+    } else if (sheetHeaders.length > 0) {
       sheetHeaders.forEach((h) => {
         base[h] = item.cells[h] ?? '';
       });
@@ -102,6 +111,17 @@ export const exportInventoryExcel = (
     },
   ];
 
+  if (hasOrder) {
+    const totalOrdered = items.reduce(
+      (sum, it) => sum + (orderQuantities?.[it.id] ?? 0),
+      0,
+    );
+    summaryRows.push({
+      Indicador: 'Total unidades pedidas',
+      Valor: totalOrdered,
+    });
+  }
+
   if (summary.totalInventoryValue !== null) {
     summaryRows.push({
       Indicador: 'Valor estimado del inventario',
@@ -130,6 +150,7 @@ export const exportInventoryPdf = (
     subtitle?: string;
     userEmail?: string | null;
     filenameSlug?: string;
+    orderQuantities?: Record<string, number>;
   } = {},
 ): void => {
   const {
@@ -137,7 +158,12 @@ export const exportInventoryPdf = (
     subtitle = 'Consulta en tiempo real · Hoja: existencias',
     userEmail,
     filenameSlug = 'existencias',
+    orderQuantities,
   } = options;
+  const hasOrder = Boolean(orderQuantities && Object.keys(orderQuantities).length > 0);
+  const totalOrderedUnits = hasOrder
+    ? items.reduce((sum, it) => sum + (orderQuantities?.[it.id] ?? 0), 0)
+    : 0;
 
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -188,8 +214,8 @@ export const exportInventoryPdf = (
       value: formatNumber(summary.counts.bajo + summary.counts.agotado),
     },
     {
-      label: 'Reabasto sugerido',
-      value: formatNumber(summary.reorderUnitsTotal),
+      label: hasOrder ? 'Unidades pedidas' : 'Reabasto sugerido',
+      value: formatNumber(hasOrder ? totalOrderedUnits : summary.reorderUnitsTotal),
     },
   ];
 
@@ -210,33 +236,57 @@ export const exportInventoryPdf = (
     doc.text(kpi.value, x + 10, kpiY + 33);
   });
 
-  const tableRows = items.map((item) => [
-    item.sku,
-    item.name.length > 46 ? `${item.name.slice(0, 44)}…` : item.name,
-    item.category,
-    formatNumber(item.stock),
-    formatNumber(item.effectiveMin),
-    formatNumber(item.effectiveMax),
-    formatPercent(item.fillPct),
-    STOCK_STATUS_LABELS[item.status],
-    item.reorderToMax > 0 ? formatNumber(item.reorderToMax) : '—',
-  ]);
+  const tableRows = items.map((item) =>
+    hasOrder
+      ? [
+          item.sku,
+          item.name.length > 42 ? `${item.name.slice(0, 40)}…` : item.name,
+          item.location,
+          formatNumber(item.stock),
+          formatNumber(orderQuantities?.[item.id] ?? 0),
+          formatNumber(item.effectiveMin),
+          formatNumber(item.effectiveMax),
+          STOCK_STATUS_LABELS[item.status],
+        ]
+      : [
+          item.sku,
+          item.name.length > 46 ? `${item.name.slice(0, 44)}…` : item.name,
+          item.category,
+          formatNumber(item.stock),
+          formatNumber(item.effectiveMin),
+          formatNumber(item.effectiveMax),
+          formatPercent(item.fillPct),
+          STOCK_STATUS_LABELS[item.status],
+          item.reorderToMax > 0 ? formatNumber(item.reorderToMax) : '—',
+        ],
+  );
 
   autoTable(doc, {
     startY: 148,
     margin: { left: 34, right: 34, bottom: 38 },
     head: [
-      [
-        'SKU',
-        'Producto',
-        'Categoría',
-        'Existencia',
-        'Mín.',
-        'Máx.',
-        '% Ocup.',
-        'Estado',
-        'Reabasto',
-      ],
+      hasOrder
+        ? [
+            'SKU',
+            'Producto',
+            'Ubicación',
+            'Existencia',
+            'Cant. Pedida',
+            'Mín.',
+            'Máx.',
+            'Estado',
+          ]
+        : [
+            'SKU',
+            'Producto',
+            'Categoría',
+            'Existencia',
+            'Mín.',
+            'Máx.',
+            '% Ocup.',
+            'Estado',
+            'Reabasto',
+          ],
     ],
     body: tableRows,
     theme: 'grid',
@@ -257,13 +307,20 @@ export const exportInventoryPdf = (
     alternateRowStyles: {
       fillColor: [248, 248, 252],
     },
-    columnStyles: {
-      3: { halign: 'right' },
-      4: { halign: 'right' },
-      5: { halign: 'right' },
-      6: { halign: 'right' },
-      8: { halign: 'right' },
-    },
+    columnStyles: hasOrder
+      ? {
+          3: { halign: 'right' },
+          4: { halign: 'right', fontStyle: 'bold', textColor: [109, 40, 217] },
+          5: { halign: 'right' },
+          6: { halign: 'right' },
+        }
+      : {
+          3: { halign: 'right' },
+          4: { halign: 'right' },
+          5: { halign: 'right' },
+          6: { halign: 'right' },
+          8: { halign: 'right' },
+        },
     didParseCell: (data) => {
       if (data.section === 'body' && data.column.index === 7) {
         const val = String(data.cell.raw ?? '');
